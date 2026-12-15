@@ -9,7 +9,7 @@ The **Folder Service** runs as a same-origin sidecar alongside self-hosted n8n C
 ## Decision
 
 1. **Configurable Authentication (`AUTH_MODE`)**:
-   - **`n8n-cookie` (default):** Extracts the incoming `Cookie` header (`n8n-auth`) and validates it internally via `GET ${N8N_INTERNAL_URL}/rest/login` (not `/rest/me`, which returns `404`). Valid responses are cached in memory for **30 seconds** keyed by `SHA-256(cookie)` (`{ userId, email, role }`). `401`/`403` responses evict the cache entry and return `401`; unreachable or `5xx` n8n responses **fail closed with `503 Service Unavailable`**. Works identically over HTTPS and plain HTTP LAN (`N8N_SECURE_COOKIE=false`).
+   - **`n8n-cookie` (default):** Extracts the incoming `Cookie` header (`n8n-auth`) and `browser-id` header (`localStorage['n8n-browserId']`, embedded by n8n inside the session JWT) and validates them internally via `GET ${N8N_INTERNAL_URL}/rest/login` (not `/rest/me`, which returns `404`). Valid responses are cached in memory for **30 seconds** keyed by `SHA-256(cookie + "|" + browserId)` (`{ userId, email, role }`). `401`/`403` responses evict the cache entry and return `401`; unreachable or `5xx` n8n responses **fail closed with `503 Service Unavailable`**. Works identically over HTTPS and plain HTTP LAN (`N8N_SECURE_COOKIE=false`).
    - **`trusted-proxy`:** Trusts an operator-configured header (`TRUSTED_PROXY_USER_HEADER`, default `Remote-User`) when n8n and the sidecar sit behind an authenticating reverse proxy (e.g. Authentik, Authelia, Tailscale). Rejects missing headers with `401`.
    - **`none`:** Explicit opt-in for isolated local development (`userId = 'default'`).
 

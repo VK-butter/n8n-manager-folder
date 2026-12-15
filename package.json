@@ -4,6 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node src/stub-server.mjs"
+    "build": "pnpm --filter @n8n-fm/shared build && pnpm --filter @n8n-fm/frontend build && pnpm --filter @n8n-fm/server build",
+    "typecheck": "pnpm --filter @n8n-fm/shared build && pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "start": "node packages/server/dist/index.js"
+  },
+  "packageManager": "pnpm@10.21.0",
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
   }
 }

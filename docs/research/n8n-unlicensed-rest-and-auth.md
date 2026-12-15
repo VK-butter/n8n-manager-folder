@@ -68,14 +68,15 @@ Because the **Folder Service** and **Host UI** share the same origin via the rev
 ### Forwarding Flow
 
 ```text
-Browser  ──(Cookie: n8n-auth=...)──▶  Reverse Proxy  ──▶  Folder Service (/_folder-manager/api/v1/*)
-                                                               │
-                                       GET /rest/login (Cookie forwarded over internal network)
-                                                               ▼
-                                                         n8n Container (:5678)
+Browser  ──(Cookie: n8n-auth=..., browser-id: <uuid>)──▶  Reverse Proxy  ──▶  Folder Service (/_folder-manager/api/v1/*)
+                                                                                     │
+                                            GET /rest/login (Cookie + browser-id forwarded over internal network)
+                                                                                     ▼
+                                                                               n8n Container (:5678)
 ```
 
-- **Caching & Revocation:** Cache verified `{ userId, role }` in memory keyed by `SHA-256(cookie)` for a short TTL (e.g., 30 seconds). Evict immediately if n8n returns `401`/`403`.
+- **Important (`browser-id` binding in n8n 3.x):** n8n's `editor-ui` generates a UUID in `localStorage['n8n-browserId']` and sends `browser-id: <uuid>` on every `/rest/*` request (`POST /rest/login` embeds `browserId` into the `n8n-auth` JWT). Both the embedded frontend client and the **Folder Service** auth/reconcile forwarders must forward `browser-id` alongside `Cookie`, or n8n rejects the forwarded call with `401 Unauthorized` (`browserId check failed`).
+- **Caching & Revocation:** Cache verified `{ userId, role }` in memory keyed by `SHA-256(cookie + "|" + browserId)` for a short TTL (e.g., 30 seconds). Evict immediately if n8n returns `401`/`403`.
 - **Failure Mode:** Fail **closed** (`503 Service Unavailable`) if n8n is unreachable or times out over the internal network.
 - **Note on `allowSkipMFA`:** `GET /rest/login` carries `{ allowSkipMFA: true }` so authenticated users without MFA prompt blockage resolve cleanly; never rely on `/rest/settings` (which is public/unauthenticated) for auth checks.
 
