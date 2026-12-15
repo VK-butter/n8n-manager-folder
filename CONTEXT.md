@@ -1,6 +1,6 @@
 # n8n Manager Folder
 
-An embedded sidebar UI extension for self-hosted n8n Community Edition that surfaces and organizes workflows using native folders, pins, and smart filters.
+An offline-first embedded sidebar UI extension and sidecar service for self-hosted n8n Community Edition that organizes workflows into managed folders, pins, and smart groups without requiring an n8n license.
 
 ## Language
 
@@ -8,32 +8,40 @@ An embedded sidebar UI extension for self-hosted n8n Community Edition that surf
 The running n8n web application in the user's browser into which the extension mounts.
 _Avoid_: parent app, target page, wrapper
 
-**Native Folder**:
-A workflow folder stored and managed by n8n itself, serving as the single source of truth for workflow folder hierarchy.
-_Avoid_: directory, project, bucket
+**Folder Service**:
+The self-hosted sidecar service that serves the embedded UI bundle and persists Managed Folders, workflow assignments, Pinned Items, and Smart Group rules independently of n8n.
+_Avoid_: backend proxy, plugin server, sidecar API
+
+**Managed Folder**:
+A hierarchical workflow folder owned and stored by the Folder Service, where each workflow belongs to at most one folder independently of n8n's licensed folder feature or database.
+_Avoid_: native folder, directory, project, bucket
+
+**Folder Store**:
+The swappable persistence boundary inside the Folder Service (defaulting to SQLite with an optional PostgreSQL adapter) that stores Managed Folders and shared organization state.
+_Avoid_: metadata store, n8n DB, localStorage layer
 
 **Sidebar Tree**:
-The persistent navigation panel mounted into the left sidebar of the Host UI displaying Pinned Items, Native Folders, and Smart Groups.
+The persistent navigation panel mounted into the left sidebar of the Host UI displaying Pinned Items, Managed Folders, and Smart Groups.
 _Avoid_: left menu, drawer, explorer
 
+**Embedded Folder View**:
+The workflow list panel rendered inside the Host UI's main content slot when the user selects a Managed Folder or Smart Group, providing core workflow management actions alongside one-click navigation into the Host UI workflow editor.
+_Avoid_: custom page, overlay dashboard, replacement overview
+
 **Pinned Item**:
-A workflow or Native Folder bookmarked by the user to stay fixed at the top of the Sidebar Tree for quick access.
+A workflow or Managed Folder bookmarked to stay fixed at the top of the Sidebar Tree for quick access.
 _Avoid_: favorite, star, shortcut
 
 **Smart Group**:
 A dynamic, read-only workflow filter defined by rules such as tags, published state, or workflow name prefixes (for example `lib__*` or `tmp__*`).
 _Avoid_: virtual folder, tag tree, saved search
 
-**UI Metadata**:
-Presentation-only preferences layered on top of Native Folders and workflows—such as pins, colors, custom sort order, collapse state, and Smart Group rules—that do not alter n8n's own data.
-_Avoid_: sidecar data, local cache, config
-
-**Metadata Store**:
-The swappable persistence boundary responsible for reading and writing UI Metadata independently of the Host UI.
-_Avoid_: localStorage layer, database, state store
+**View Preferences**:
+Per-browser UI state such as expanded/collapsed folder nodes or temporary plugin visibility toggle, kept locally without affecting shared Folder Service data.
+_Avoid_: UI metadata, metadata store, server config
 
 **Bulk Organizer**:
-An on-demand drawer or modal opened from the Sidebar Tree for multi-workflow organization actions such as bulk moving across Native Folders.
+An on-demand drawer or modal opened from the Sidebar Tree for multi-workflow organization actions such as bulk moving across Managed Folders.
 _Avoid_: management page, dashboard, admin view
 
 **Graceful Fallback**:

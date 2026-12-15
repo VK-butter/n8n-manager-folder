@@ -1,6 +1,8 @@
 # n8n-manager-folder
 
-An open-source embedded sidebar folder and workflow grouping extension for self-hosted **n8n Community Edition** (loaded via `EXTERNAL_FRONTEND_HOOKS_URLS` with zero n8n code fork and zero backend required for v1).
+An open-source, offline-first embedded sidebar folder and workflow grouping extension for self-hosted **n8n Community Edition**.
+
+It runs as a lightweight self-contained **Folder Service** sidecar behind your existing reverse proxy (Caddy/Nginx) and mounts directly into n8n's native UI via `EXTERNAL_FRONTEND_HOOKS_URLS` — requiring **no n8n code fork**, **no n8n license (`feat:folders`)**, **no outbound internet**, and **no direct writes to n8n's database**.
 
 ## Wayfinder Map
 
