@@ -13,8 +13,12 @@ The self-hosted sidecar service that serves the embedded UI bundle and persists 
 _Avoid_: backend proxy, plugin server, sidecar API
 
 **Managed Folder**:
-A hierarchical workflow folder owned and stored by the Folder Service, where each workflow belongs to at most one folder independently of n8n's licensed folder feature or database.
+A shared hierarchical workflow folder owned by the Folder Service, where each workflow belongs to at most one folder and deleting a folder promotes its child folders and workflows upward without deleting workflows in n8n.
 _Avoid_: native folder, directory, project, bucket
+
+**Unassigned**:
+The virtual root view containing workflows that are not currently assigned to any Managed Folder.
+_Avoid_: root folder, uncategorized, orphan list
 
 **Folder Store**:
 The swappable persistence boundary inside the Folder Service (defaulting to SQLite with an optional PostgreSQL adapter) that stores Managed Folders and shared organization state.
@@ -29,11 +33,11 @@ The workflow list panel rendered inside the Host UI's main content slot when the
 _Avoid_: custom page, overlay dashboard, replacement overview
 
 **Pinned Item**:
-A workflow or Managed Folder bookmarked to stay fixed at the top of the Sidebar Tree for quick access.
+A per-user bookmark of a workflow or Managed Folder persisted in the Folder Service to stay fixed at the top of that user's Sidebar Tree.
 _Avoid_: favorite, star, shortcut
 
 **Smart Group**:
-A dynamic, read-only workflow filter defined by rules such as tags, published state, or workflow name prefixes (for example `lib__*` or `tmp__*`).
+A shared, read-only dynamic workflow filter combining built-in presets (Published, Drafts, Archived) and structured rules over tags, published state, and workflow name patterns.
 _Avoid_: virtual folder, tag tree, saved search
 
 **View Preferences**:
@@ -45,5 +49,5 @@ An on-demand drawer or modal opened from the Sidebar Tree for multi-workflow org
 _Avoid_: management page, dashboard, admin view
 
 **Graceful Fallback**:
-The automatic safety state in which the extension hides or disables itself without disrupting the Host UI when an unsupported n8n version or DOM structure change is detected.
+The automatic safety state in which the extension restores native Host UI visibility, detaches all plugin mounts and observers, and shows a small once-per-version dismissible notice when DOM anchors fail or an unhandled runtime error occurs.
 _Avoid_: crash handler, safe mode, bypass
