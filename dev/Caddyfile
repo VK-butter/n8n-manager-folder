@@ -1,0 +1,17 @@
+:8088 {
+	# Route all Folder Service bundle + API endpoints on the same origin as n8n.
+	# Fail fast on connect so an unavailable sidecar never stalls n8n HTML boot.
+	handle /_folder-manager/* {
+		reverse_proxy folder-service:3000 {
+			transport http {
+				dial_timeout 2s
+				response_header_timeout 10s
+			}
+		}
+	}
+
+	# Forward all other traffic (editor UI, /rest/*, WebSockets) to n8n.
+	handle {
+		reverse_proxy n8n:5678
+	}
+}
