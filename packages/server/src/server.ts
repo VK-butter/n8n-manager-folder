@@ -17,13 +17,14 @@ export interface ServerOptions {
   n8nInternalUrl?: string;
   trustedProxyUserHeader?: string;
   pluginBundlePath?: string;
+  mascotBundlePath?: string;
   fetchImpl?: typeof fetch;
   store?: FolderStore;
 }
 
-function resolveDefaultPluginPath(): string {
+function resolveDefaultBundlePath(packageName: string, fileName: string): string {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(currentDir, '../../frontend/dist/plugin.js');
+  return path.resolve(currentDir, '../..', packageName, 'dist', fileName);
 }
 
 export async function createServer(options: ServerOptions = {}): Promise<{
@@ -64,26 +65,32 @@ export async function createServer(options: ServerOptions = {}): Promise<{
     fetchImpl: options.fetchImpl,
   });
 
-  const bundlePath =
-    options.pluginBundlePath ?? process.env.PLUGIN_BUNDLE_PATH ?? resolveDefaultPluginPath();
+  const bundles = {
+    'plugin.js':
+      options.pluginBundlePath ?? process.env.PLUGIN_BUNDLE_PATH ?? resolveDefaultBundlePath('frontend', 'plugin.js'),
+    'mascot.js':
+      options.mascotBundlePath ?? process.env.MASCOT_BUNDLE_PATH ?? resolveDefaultBundlePath('mascot', 'mascot.js'),
+  };
 
-  app.get('/_folder-manager/plugin.js', async (req, reply) => {
-    if (!fs.existsSync(bundlePath)) {
-      return reply.code(404).send({
-        error: { code: 'BUNDLE_NOT_FOUND', message: 'plugin.js bundle has not been built' },
-      });
-    }
-    const content = fs.readFileSync(bundlePath);
-    const etag = `"${crypto.createHash('sha256').update(content).digest('hex').slice(0, 16)}"`;
-    if (req.headers['if-none-match'] === etag) {
-      return reply.code(304).send();
-    }
-    return reply
-      .header('Content-Type', 'application/javascript; charset=utf-8')
-      .header('Cache-Control', 'no-cache')
-      .header('ETag', etag)
-      .send(content);
-  });
+  for (const [fileName, bundlePath] of Object.entries(bundles)) {
+    app.get(`/_folder-manager/${fileName}`, async (req, reply) => {
+      if (!fs.existsSync(bundlePath)) {
+        return reply.code(404).send({
+          error: { code: 'BUNDLE_NOT_FOUND', message: `${fileName} bundle has not been built` },
+        });
+      }
+      const content = fs.readFileSync(bundlePath);
+      const etag = `"${crypto.createHash('sha256').update(content).digest('hex').slice(0, 16)}"`;
+      if (req.headers['if-none-match'] === etag) {
+        return reply.code(304).send();
+      }
+      return reply
+        .header('Content-Type', 'application/javascript; charset=utf-8')
+        .header('Cache-Control', 'no-cache')
+        .header('ETag', etag)
+        .send(content);
+    });
+  }
 
   return { app, store, authenticator };
 }

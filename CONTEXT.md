@@ -9,7 +9,7 @@ The running n8n web application in the user's browser into which the extension m
 _Avoid_: parent app, target page, wrapper
 
 **Folder Service**:
-The self-hosted sidecar service that serves the embedded UI bundle and persists Managed Folders, workflow assignments, Pinned Items, and Smart Group rules independently of n8n.
+The self-hosted sidecar service that serves the embedded UI bundles and persists Managed Folders, workflow assignments, Pinned Items, and Smart Group rules independently of n8n.
 _Avoid_: backend proxy, plugin server, sidecar API
 
 **Managed Folder**:
@@ -41,12 +41,16 @@ A shared, read-only dynamic workflow filter combining built-in presets (Publishe
 _Avoid_: virtual folder, tag tree, saved search
 
 **View Preferences**:
-Per-browser UI state such as expanded/collapsed folder nodes or temporary plugin visibility toggle, kept locally without affecting shared Folder Service data.
+Per-browser UI state such as expanded/collapsed folder nodes, temporary plugin visibility toggle, or the corner the Mascot sits in, kept locally without affecting shared Folder Service data.
 _Avoid_: UI metadata, metadata store, server config
 
 **Bulk Organizer**:
 An on-demand drawer or modal opened from the Sidebar Tree for multi-workflow organization actions such as bulk moving across Managed Folders.
 _Avoid_: management page, dashboard, admin view
+
+**Mascot**:
+The optional animated character, an octopus named Actopus, that floats over the Host UI and shows what the current workflow run is doing. It is decoration: everything else works the same without it.
+_Avoid_: assistant, chatbot, avatar, pet
 
 **Graceful Fallback**:
 The automatic safety state in which the extension restores native Host UI visibility, detaches all plugin mounts and observers, and shows a small once-per-version dismissible notice when DOM anchors fail or an unhandled runtime error occurs.

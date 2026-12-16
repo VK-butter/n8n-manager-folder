@@ -1,6 +1,6 @@
 # ADR-0004: Preact Single-File IIFE Bundle & Open Shadow DOM Isolation
 
-Status: accepted
+Status: accepted, amended by [ADR-0005](./0005-mascot-as-a-second-bundle.md) (a second, optional bundle)
 
 ## Context
 
