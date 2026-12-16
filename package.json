@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "prototype": "pnpm --filter @n8n-fm/frontend exec vite --config prototype/vite.config.ts",
     "build": "pnpm --filter @n8n-fm/shared build && pnpm --filter @n8n-fm/frontend build && pnpm --filter @n8n-fm/mascot build && pnpm --filter @n8n-fm/server build",
     "typecheck": "pnpm --filter @n8n-fm/shared build && pnpm -r typecheck",
     "test": "pnpm -r test",
