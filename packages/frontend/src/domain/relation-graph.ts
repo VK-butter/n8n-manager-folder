@@ -23,7 +23,25 @@ export interface N8nDependencyEntry {
 
 export type WorkflowDependenciesMap = Record<string, { dependencies?: N8nDependencyEntry[] }>;
 
-export type RelationNodeKind = 'workflow' | 'external-workflow' | 'data-table' | 'credential';
+export type CredentialResourceCategory = 'database' | 'external-system' | 'credential';
+
+export interface CredentialAssetInfo {
+  id: string;
+  name: string;
+  type: string;
+  category: CredentialResourceCategory;
+  displayType?: string;
+  iconUrl?: string;
+  iconUrlLight?: string;
+}
+
+export type RelationNodeKind =
+  | 'workflow'
+  | 'external-workflow'
+  | 'data-table'
+  | 'database'
+  | 'external-system'
+  | 'credential';
 
 export type RelationEdgeKind = 'workflowCall' | 'errorWorkflow' | 'dataTableId' | 'credentialId';
 
@@ -42,6 +60,13 @@ export interface RelationGraphNode {
   outDegree: number;
   layer: number;
   row: number;
+  // Extensibility fields (#23):
+  category?: CredentialResourceCategory;
+  credentialType?: string;
+  displayType?: string;
+  iconUrl?: string;
+  iconUrlLight?: string;
+  source?: 'dependency-index' | 'node-inspection' | 'manual';
 }
 
 export interface RelationGraphEdge {
@@ -59,10 +84,17 @@ export interface WorkflowRelationCount {
   total: number;
 }
 
+export interface WorkflowResourceBreakdown {
+  databases: number;
+  systems: number;
+  credentials: number;
+}
+
 export interface RelationGraphResult {
   nodes: RelationGraphNode[];
   edges: RelationGraphEdge[];
   workflowRelationCounts: Record<string, WorkflowRelationCount>;
+  workflowResourceBreakdown: Record<string, WorkflowResourceBreakdown>;
   hasWorkflowRelations: boolean;
 }
 
@@ -74,6 +106,7 @@ export interface BuildFolderRelationGraphInput {
   assignments: WorkflowAssignment[];
   includeDataTables?: boolean;
   includeCredentials?: boolean;
+  credentialsById?: Record<string, CredentialAssetInfo>;
 }
 
 export interface ProjectedNode {
@@ -191,17 +224,29 @@ export function computeIsometricLayout(
 function computeWorkflowRelationCounts(
   allWorkflows: WorkflowSummary[],
   dependenciesByWorkflow: WorkflowDependenciesMap,
-): Record<string, WorkflowRelationCount> {
+  credentialsById?: Record<string, CredentialAssetInfo>,
+): {
+  workflowRelationCounts: Record<string, WorkflowRelationCount>;
+  workflowResourceBreakdown: Record<string, WorkflowResourceBreakdown>;
+} {
   const counts: Record<string, WorkflowRelationCount> = {};
+  const breakdown: Record<string, WorkflowResourceBreakdown> = {};
   const ensure = (id: string): WorkflowRelationCount => {
     if (!counts[id]) {
       counts[id] = { callers: 0, callees: 0, dataTables: 0, credentials: 0, total: 0 };
     }
     return counts[id];
   };
+  const ensureBreakdown = (id: string): WorkflowResourceBreakdown => {
+    if (!breakdown[id]) {
+      breakdown[id] = { databases: 0, systems: 0, credentials: 0 };
+    }
+    return breakdown[id];
+  };
 
   for (const wf of allWorkflows) {
     ensure(wf.id);
+    ensureBreakdown(wf.id);
   }
 
   const callerPairs = new Set<string>();
@@ -240,13 +285,24 @@ function computeWorkflowRelationCounts(
     ensure(wfId).dataTables += 1;
   }
   for (const pair of credPairs) {
-    const [wfId] = pair.split('->');
+    const sepIdx = pair.indexOf('->');
+    const wfId = pair.slice(0, sepIdx);
+    const credId = pair.slice(sepIdx + 2);
     ensure(wfId).credentials += 1;
+    const asset = credentialsById?.[credId];
+    const wfBreakdown = ensureBreakdown(wfId);
+    if (asset?.category === 'database') {
+      wfBreakdown.databases += 1;
+    } else if (asset?.category === 'external-system') {
+      wfBreakdown.systems += 1;
+    } else {
+      wfBreakdown.credentials += 1;
+    }
   }
   for (const c of Object.values(counts)) {
     c.total = c.callers + c.callees + c.dataTables + c.credentials;
   }
-  return counts;
+  return { workflowRelationCounts: counts, workflowResourceBreakdown: breakdown };
 }
 
 /**
@@ -263,6 +319,7 @@ export function buildFolderRelationGraph(
     assignments,
     includeDataTables = false,
     includeCredentials = false,
+    credentialsById,
   } = input;
 
   const folderById = new Map(folders.map((f) => [f.id, f]));
@@ -347,17 +404,38 @@ export function buildFolderRelationGraph(
       } else if (dep.type === 'credentialId' && includeCredentials) {
         const credNodeId = `cred:${dep.id}`;
         if (!nodeMap.has(credNodeId)) {
-          nodeMap.set(credNodeId, {
-            id: credNodeId,
-            resourceId: dep.id,
-            name: dep.name || dep.id,
-            kind: 'credential',
-            inScope: false,
-            inDegree: 0,
-            outDegree: 0,
-            layer: 0,
-            row: 0,
-          });
+          const asset = credentialsById?.[dep.id];
+          if (asset) {
+            nodeMap.set(credNodeId, {
+              id: credNodeId,
+              resourceId: dep.id,
+              name: dep.name || asset.name || dep.id,
+              kind: asset.category,
+              category: asset.category,
+              credentialType: asset.type,
+              displayType: asset.displayType,
+              iconUrl: asset.iconUrl,
+              iconUrlLight: asset.iconUrlLight,
+              source: 'dependency-index',
+              inScope: false,
+              inDegree: 0,
+              outDegree: 0,
+              layer: 0,
+              row: 0,
+            });
+          } else {
+            nodeMap.set(credNodeId, {
+              id: credNodeId,
+              resourceId: dep.id,
+              name: dep.name || dep.id,
+              kind: 'credential',
+              inScope: false,
+              inDegree: 0,
+              outDegree: 0,
+              layer: 0,
+              row: 0,
+            });
+          }
         }
         addEdge(wf.id, credNodeId, 'credentialId');
       }
@@ -418,7 +496,12 @@ export function buildFolderRelationGraph(
 
   const resourceLayer = workflowEdges.length > 0 ? maxWfLayer + 1 : 1;
   for (const n of nodeMap.values()) {
-    if (n.kind === 'data-table' || n.kind === 'credential') {
+    if (
+      n.kind === 'data-table' ||
+      n.kind === 'database' ||
+      n.kind === 'external-system' ||
+      n.kind === 'credential'
+    ) {
       n.layer = resourceLayer;
     }
   }
@@ -446,12 +529,17 @@ export function buildFolderRelationGraph(
   );
 
   const hasWorkflowRelations = workflowEdges.length > 0;
-  const workflowRelationCounts = computeWorkflowRelationCounts(allWorkflows, dependenciesByWorkflow);
+  const { workflowRelationCounts, workflowResourceBreakdown } = computeWorkflowRelationCounts(
+    allWorkflows,
+    dependenciesByWorkflow,
+    credentialsById,
+  );
 
   return {
     nodes,
     edges,
     workflowRelationCounts,
+    workflowResourceBreakdown,
     hasWorkflowRelations,
   };
 }

@@ -26,7 +26,12 @@ import {
   type ViewPreferences,
 } from '../host/prefs.js';
 import { buildFolderPathLabel, collectFolderSubtreeIds, getFolderAncestors } from './folder-paths.js';
-import { buildFolderRelationGraph, type RelationGraphResult, type WorkflowDependenciesMap } from './relation-graph.js';
+import {
+  buildFolderRelationGraph,
+  type CredentialAssetInfo,
+  type RelationGraphResult,
+  type WorkflowDependenciesMap,
+} from './relation-graph.js';
 import { BUILTIN_SMART_GROUPS, deriveWorkflowPrefillFromRule, evaluateSmartGroup } from './smart-group-eval.js';
 import type { N8nTag, WorkflowSummary } from './workflows.js';
 
@@ -63,6 +68,7 @@ export interface N8nHostPort {
   getWorkflowDependencies(workflowIds: string[]): Promise<WorkflowDependenciesMap>;
   getMcpEnabled?(): Promise<boolean>;
   setWorkflowMcpAccess?(workflowId: string, availableInMCP: boolean, checksum?: string): Promise<void>;
+  getCredentialAssets?(): Promise<Record<string, CredentialAssetInfo>>;
 }
 
 export interface PrefsPort {
@@ -102,6 +108,7 @@ export interface FolderModalSnapshot {
   workflows: WorkflowSummary[];
   tags: N8nTag[];
   dependenciesByWorkflow: WorkflowDependenciesMap;
+  credentialsById: Record<string, CredentialAssetInfo>;
   selectedNodeId: string | null;
   showDataTables: boolean;
   showCredentials: boolean;
@@ -135,7 +142,12 @@ export interface FolderModalSnapshot {
   breadcrumbs: BreadcrumbItem[];
   orphanWorkflowIds: string[];
   relationGraph: RelationGraphResult;
-  scopeResourceCounts: { dataTables: number; credentials: number };
+  scopeResourceCounts: {
+    dataTables: number;
+    credentials: number;
+    databases?: number;
+    externalSystems?: number;
+  };
   resolvedStageMode: 'split' | 'list' | 'map';
 }
 
@@ -200,9 +212,8 @@ interface RawState {
   workflows: WorkflowSummary[];
   tags: N8nTag[];
   dependenciesByWorkflow: WorkflowDependenciesMap;
+  credentialsById: Record<string, CredentialAssetInfo>;
   selectedNodeId: string | null;
-  showDataTables: boolean;
-  showCredentials: boolean;
   activeView: ActiveFolderView;
   searchQuery: string;
   openWorkflowMenuId: string | null;
@@ -337,8 +348,9 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
     dependenciesByWorkflow: raw.dependenciesByWorkflow,
     folders: raw.folders,
     assignments: raw.assignments,
-    includeDataTables: raw.showDataTables,
-    includeCredentials: raw.showCredentials,
+    includeDataTables: raw.prefs.showDataTables,
+    includeCredentials: raw.prefs.showCredentials,
+    credentialsById: raw.credentialsById,
   });
 
   const dtIds = new Set<string>();
@@ -348,6 +360,13 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
       if (dep.type === 'dataTableId') dtIds.add(dep.id);
       else if (dep.type === 'credentialId') credIds.add(dep.id);
     }
+  }
+  let databases = 0;
+  let externalSystems = 0;
+  for (const credId of credIds) {
+    const cat = raw.credentialsById[credId]?.category;
+    if (cat === 'database') databases += 1;
+    else if (cat === 'external-system') externalSystems += 1;
   }
 
   const stageMode = raw.prefs.stageMode;
@@ -360,6 +379,8 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
 
   return {
     ...raw,
+    showDataTables: raw.prefs.showDataTables,
+    showCredentials: raw.prefs.showCredentials,
     foldersById,
     workflowsById,
     assignmentsByWorkflow,
@@ -379,7 +400,12 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
     breadcrumbs,
     orphanWorkflowIds,
     relationGraph,
-    scopeResourceCounts: { dataTables: dtIds.size, credentials: credIds.size },
+    scopeResourceCounts: {
+      dataTables: dtIds.size,
+      credentials: credIds.size,
+      databases,
+      externalSystems,
+    },
     resolvedStageMode,
   };
 }
@@ -403,9 +429,8 @@ export class FolderModalController {
       workflows: [],
       tags: [],
       dependenciesByWorkflow: {},
+      credentialsById: {},
       selectedNodeId: null,
-      showDataTables: false,
-      showCredentials: false,
       activeView: { kind: 'all' },
       searchQuery: '',
       openWorkflowMenuId: null,
@@ -417,6 +442,8 @@ export class FolderModalController {
         return {
           ...DEFAULT_PREFS,
           ...loaded,
+          showDataTables: Boolean(loaded.showDataTables),
+          showCredentials: Boolean(loaded.showCredentials),
           sidebarWidth: clampSidebarWidth(loaded.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH),
           columnWidths: loaded.columnWidths ? { ...loaded.columnWidths } : {},
         };
@@ -499,11 +526,11 @@ export class FolderModalController {
   }
 
   toggleDataTables(): void {
-    this.commit({ showDataTables: !this.raw.showDataTables });
+    this.commit({ prefs: this.updatePrefs({ showDataTables: !this.raw.prefs.showDataTables }) });
   }
 
   toggleCredentials(): void {
-    this.commit({ showCredentials: !this.raw.showCredentials });
+    this.commit({ prefs: this.updatePrefs({ showCredentials: !this.raw.prefs.showCredentials }) });
   }
 
   toggleShowArchived(): void {
@@ -689,12 +716,15 @@ export class FolderModalController {
   private async loadOnce(): Promise<boolean> {
     this.commit({ loading: true, error: null });
     try {
-      const [boot, tags, mcpEnabled] = await Promise.all([
+      const [boot, tags, mcpEnabled, credentialsById] = await Promise.all([
         this.opts.folderService.bootstrap(),
         this.opts.n8nHost.listTags(),
         this.raw.modalOpen && this.opts.n8nHost.getMcpEnabled
           ? this.opts.n8nHost.getMcpEnabled().catch(() => false)
           : Promise.resolve(this.raw.mcpEnabled),
+        this.raw.modalOpen && this.opts.n8nHost.getCredentialAssets
+          ? this.opts.n8nHost.getCredentialAssets().catch(() => ({}))
+          : Promise.resolve(this.raw.credentialsById),
       ]);
       const workflows = await this.opts.n8nHost.listWorkflows(tags);
       let dependenciesByWorkflow: WorkflowDependenciesMap = {};
@@ -725,6 +755,7 @@ export class FolderModalController {
         workflows,
         dependenciesByWorkflow,
         mcpEnabled,
+        credentialsById,
       });
       return true;
     } catch (err) {

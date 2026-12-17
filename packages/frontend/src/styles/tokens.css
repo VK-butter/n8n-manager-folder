@@ -35,6 +35,15 @@
   --iso-cred-left: #1c162b;
   --iso-cred-right: #151022;
   --iso-cred-stroke: #a78bfa;
+  --iso-db-top: #152b3b;
+  --iso-db-left: #0f202e;
+  --iso-db-right: #0b1722;
+  --iso-db-stroke: #38bdf8;
+  --iso-sys-top: #142c27;
+  --iso-sys-left: #0e201d;
+  --iso-sys-right: #0a1715;
+  --iso-sys-stroke: #34d399;
+  --iso-icon-badge-bg: rgba(17, 17, 17, 0.85);
   --iso-label-bg: rgba(17, 17, 17, 0.88);
   --radius-modal: 12px;
   --radius-card: 10px;
@@ -89,6 +98,15 @@
   --iso-cred-left: #ddd6fe;
   --iso-cred-right: #c4b5fd;
   --iso-cred-stroke: #7c3aed;
+  --iso-db-top: #e0f2fe;
+  --iso-db-left: #bae6fd;
+  --iso-db-right: #7dd3fc;
+  --iso-db-stroke: #0284c7;
+  --iso-sys-top: #d1fae5;
+  --iso-sys-left: #a7f3d0;
+  --iso-sys-right: #6ee7b7;
+  --iso-sys-stroke: #059669;
+  --iso-icon-badge-bg: rgba(255, 255, 255, 0.92);
     --iso-label-bg: rgba(255, 255, 255, 0.96);
   --iso-label-border: #c4cad6;
   --shadow-modal: 0 24px 60px rgba(15, 23, 42, 0.18);
@@ -803,6 +821,48 @@
   stroke-width: 1;
 }
 
+.fm-iso-face-db-top {
+  fill: var(--iso-db-top);
+  stroke: var(--iso-db-stroke);
+  stroke-width: 1.1;
+}
+
+.fm-iso-face-db-left {
+  fill: var(--iso-db-left);
+  stroke: var(--iso-db-stroke);
+  stroke-width: 1;
+}
+
+.fm-iso-face-db-right {
+  fill: var(--iso-db-right);
+  stroke: var(--iso-db-stroke);
+  stroke-width: 1;
+}
+
+.fm-iso-face-sys-top {
+  fill: var(--iso-sys-top);
+  stroke: var(--iso-sys-stroke);
+  stroke-width: 1.1;
+}
+
+.fm-iso-face-sys-left {
+  fill: var(--iso-sys-left);
+  stroke: var(--iso-sys-stroke);
+  stroke-width: 1;
+}
+
+.fm-iso-face-sys-right {
+  fill: var(--iso-sys-right);
+  stroke: var(--iso-sys-stroke);
+  stroke-width: 1;
+}
+
+.fm-iso-icon-badge {
+  fill: var(--iso-icon-badge-bg);
+  stroke: var(--line-strong);
+  stroke-width: 0.75;
+}
+
 .fm-iso-label-bg {
   fill: var(--iso-label-bg);
   stroke: var(--iso-label-border, var(--line-strong));
@@ -1254,6 +1314,16 @@
 .fm-rel-badge.is-err {
   color: var(--status-paused);
   border-color: rgba(245, 158, 11, 0.35);
+}
+
+.fm-rel-badge.is-sys {
+  color: var(--status-healthy);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.fm-rel-badge.is-cred {
+  color: var(--iso-cred-stroke);
+  border-color: rgba(167, 139, 250, 0.35);
 }
 
 .fm-tag-cell {

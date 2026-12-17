@@ -127,10 +127,14 @@ describe('ViewPreferences storage (#21)', () => {
     expect(fallbackLoaded.columnWidths).toEqual({});
   });
 
-  it('roundtrips sidebarWidth and columnWidths via savePrefs() and loadPrefs()', () => {
+  it('roundtrips sidebarWidth, columnWidths, showDataTables, and showCredentials via savePrefs() and loadPrefs()', () => {
+    expect(DEFAULT_PREFS.showDataTables).toBe(false);
+    expect(DEFAULT_PREFS.showCredentials).toBe(false);
     const next = {
       ...DEFAULT_PREFS,
       sidebarWidth: 340,
+      showDataTables: true,
+      showCredentials: true,
       columnWidths: {
         workflow: 410,
         tags: 220,

@@ -24,6 +24,8 @@ export interface ViewPreferences {
   dismissedFallbackVersions: string[];
   sidebarWidth: number;
   columnWidths: ColumnWidths;
+  showDataTables: boolean;
+  showCredentials: boolean;
 }
 
 const PREFS_KEY = 'n8n-fm:prefs:v1';
@@ -80,6 +82,8 @@ export const DEFAULT_PREFS: ViewPreferences = {
   dismissedFallbackVersions: [],
   sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
   columnWidths: {},
+  showDataTables: false,
+  showCredentials: false,
 };
 
 const VALID_STAGE_MODES = new Set<StageViewMode>(['auto', 'split', 'list', 'map']);
@@ -130,6 +134,8 @@ export function loadPrefs(): ViewPreferences {
           ? clampSidebarWidth(parsed.sidebarWidth)
           : DEFAULT_SIDEBAR_WIDTH,
       columnWidths: normalizeColumnWidths(parsed.columnWidths),
+      showDataTables: Boolean(parsed.showDataTables),
+      showCredentials: Boolean(parsed.showCredentials),
     };
   } catch {
     return createDefaultPrefs();

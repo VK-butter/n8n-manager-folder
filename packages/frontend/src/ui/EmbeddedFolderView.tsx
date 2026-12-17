@@ -369,6 +369,9 @@ export function EmbeddedFolderView({
                 const currentFolderId = snapshot.assignmentsByWorkflow.get(wf.id) ?? '';
                 const isPinned = snapshot.pinnedWorkflowIds.has(wf.id);
                 const rel = relationGraph.workflowRelationCounts[wf.id];
+                const breakdown = relationGraph.workflowResourceBreakdown[wf.id];
+                const sysCount = breakdown ? breakdown.databases + breakdown.systems : 0;
+                const credCount = breakdown ? breakdown.credentials : (rel?.credentials ?? 0);
                 const isSelected = snapshot.selectedNodeId === wf.id;
 
                 return (
@@ -453,6 +456,19 @@ export function EmbeddedFolderView({
                       {rel && rel.dataTables > 0 && (
                         <span class="fm-rel-badge is-err" title={`${rel.dataTables} data table(s)`}>
                           {rel.dataTables} tbl
+                        </span>
+                      )}
+                      {sysCount > 0 && (
+                        <span
+                          class="fm-rel-badge is-sys"
+                          title={`${breakdown?.databases ?? 0} database(s), ${breakdown?.systems ?? 0} external system(s)`}
+                        >
+                          {sysCount} sys
+                        </span>
+                      )}
+                      {credCount > 0 && (
+                        <span class="fm-rel-badge is-cred" title={`${credCount} credential(s)`}>
+                          {credCount} cred
                         </span>
                       )}
                       {(!rel || rel.total === 0) && (

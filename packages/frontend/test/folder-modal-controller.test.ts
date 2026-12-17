@@ -953,3 +953,101 @@ describe('#20 workflow row actions, MCP access, and archive-gated delete', () =>
     expect(controller.getSnapshot().resolvedStageMode).toBe('split');
   });
 });
+
+describe('#23 credential asset hydration, persisted toggles, and resource breakdown', () => {
+  it('hydrates credentialsById only when modalOpen is true, degrades gracefully on error, and keeps Auto in list mode without workflow edges', async () => {
+    const { controller, n8nHost } = createHarness({
+      workflows: [
+        {
+          id: 'w1',
+          name: 'etl__orders',
+          active: true,
+          isArchived: false,
+          updatedAt: '2026-12-17T01:00:00Z',
+          tags: [],
+        },
+      ],
+      deps: {
+        w1: {
+          dependencies: [
+            { id: 'dt-1', name: 'orders', type: 'dataTableId' },
+            { id: 'c-db', name: 'Orders DB', type: 'credentialId' },
+            { id: 'c-sys', name: 'Ops Slack', type: 'credentialId' },
+            { id: 'c-raw', name: 'Header Auth', type: 'credentialId' },
+          ],
+        },
+      },
+    });
+    const getCredentialAssets = vi.fn(async () => ({
+      'c-db': {
+        id: 'c-db',
+        name: 'Orders DB',
+        type: 'postgres',
+        category: 'database' as const,
+        displayType: 'Postgres',
+        iconUrl: '/icons/postgres.svg',
+      },
+      'c-sys': {
+        id: 'c-sys',
+        name: 'Ops Slack',
+        type: 'slackApi',
+        category: 'external-system' as const,
+        displayType: 'Slack API',
+        iconUrl: '/icons/slack.svg',
+      },
+      'c-raw': {
+        id: 'c-raw',
+        name: 'Header Auth',
+        type: 'httpHeaderAuth',
+        category: 'credential' as const,
+      },
+    }));
+    n8nHost.getCredentialAssets = getCredentialAssets;
+
+    // Background refresh (Command Hub) must NOT query credential assets
+    await controller.refreshData();
+    expect(getCredentialAssets).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().credentialsById).toEqual({});
+
+    // Modal open hydrates credentialsById and scopeResourceCounts breakdown
+    controller.openHub();
+    await controller.refreshData();
+    expect(getCredentialAssets).toHaveBeenCalled();
+    expect(controller.getSnapshot().credentialsById['c-db']?.category).toBe('database');
+    expect(controller.getSnapshot().scopeResourceCounts).toEqual({
+      dataTables: 1,
+      credentials: 3,
+      databases: 1,
+      externalSystems: 1,
+    });
+    // Auto mode stays in list mode when only DB/system/data-table edges exist
+    expect(controller.getSnapshot().resolvedStageMode).toBe('list');
+
+    // Graceful degradation when getCredentialAssets rejects
+    getCredentialAssets.mockRejectedValueOnce(new Error('403 Forbidden'));
+    await controller.refreshData();
+    expect(controller.getSnapshot().error).toBeNull();
+    expect(controller.getSnapshot().loadError).toBeNull();
+    expect(controller.getSnapshot().credentialsById).toEqual({});
+  });
+
+  it('persists showDataTables and showCredentials in ViewPreferences defaulting to false', () => {
+    const { controller, prefsStorage } = createHarness();
+    const saveSpy = vi.spyOn(prefsStorage, 'save');
+
+    expect(controller.getSnapshot().showDataTables).toBe(false);
+    expect(controller.getSnapshot().showCredentials).toBe(false);
+    expect(controller.getSnapshot().prefs.showDataTables).toBe(false);
+    expect(controller.getSnapshot().prefs.showCredentials).toBe(false);
+
+    controller.toggleDataTables();
+    expect(controller.getSnapshot().showDataTables).toBe(true);
+    expect(controller.getSnapshot().prefs.showDataTables).toBe(true);
+    expect(saveSpy).toHaveBeenLastCalledWith(expect.objectContaining({ showDataTables: true }));
+
+    controller.toggleCredentials();
+    expect(controller.getSnapshot().showCredentials).toBe(true);
+    expect(controller.getSnapshot().prefs.showCredentials).toBe(true);
+    expect(saveSpy).toHaveBeenLastCalledWith(expect.objectContaining({ showCredentials: true }));
+  });
+});
