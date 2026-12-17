@@ -48,6 +48,26 @@ export function getN8nBrowserId(): string | null {
   }
 }
 
+export interface TriggerNode {
+  id: string;
+  name: string;
+  type: string;
+  disabled?: boolean;
+  parameters: Record<string, unknown>;
+}
+export interface WorkflowTriggers {
+  workflowId: string;
+  nodes: TriggerNode[] | null; // null: could not be loaded
+}
+
+const TRIGGER_TYPES = new Set(['n8n-nodes-base.webhook', 'n8n-nodes-base.cron', 'n8n-nodes-base.interval']);
+function triggersOf(nodes: unknown[]): TriggerNode[] {
+  return (nodes as TriggerNode[]).filter((n) => {
+    const type = String(n?.type ?? '').toLowerCase();
+    return type.endsWith('trigger') || TRIGGER_TYPES.has(type);
+  });
+}
+
 export class N8nRestClient {
   private readonly base: string;
 
@@ -96,9 +116,9 @@ export class N8nRestClient {
     });
   }
 
-  async listWorkflows(tagsHint?: N8nTag[]): Promise<WorkflowSummary[]> {
-    const tagLookup = new Map<string, string>((tagsHint ?? []).map((t) => [t.id, t.name]));
-    const all: WorkflowSummary[] = [];
+  /** Every row of GET /workflows, 100 per request. */
+  private async listPages(select?: string[]): Promise<RawWorkflow[]> {
+    const all: RawWorkflow[] = [];
     const take = 100;
     let skip = 0;
 
@@ -107,6 +127,7 @@ export class N8nRestClient {
         take: String(take),
         skip: String(skip),
         filter: JSON.stringify({}),
+        ...(select ? { select: JSON.stringify(select) } : {}),
       });
       const browserId = getN8nBrowserId();
       const res = await fetch(`${this.base}/workflows?${qs.toString()}`, {
@@ -119,25 +140,83 @@ export class N8nRestClient {
       if (!res.ok) throw new Error(`Failed to list workflows (${res.status})`);
       const json = (await res.json()) as { data?: RawWorkflow[]; count?: number };
       const rows = Array.isArray(json.data) ? json.data : [];
-      for (const w of rows) {
-        all.push({
-          id: String(w.id),
-          name: String(w.name),
-          active: Boolean(w.active || w.activeVersionId),
-          isArchived: Boolean(w.isArchived),
-          versionId: w.versionId,
-          checksum: w.checksum,
-          updatedAt: w.updatedAt ?? new Date().toISOString(),
-          createdAt: w.createdAt,
-          tags: normalizeTags(w.tags, tagLookup),
-        });
-      }
+      all.push(...rows);
       if (rows.length < take || (typeof json.count === 'number' && all.length >= json.count)) {
         break;
       }
       skip += take;
     }
     return all;
+  }
+
+  async listWorkflows(tagsHint?: N8nTag[]): Promise<WorkflowSummary[]> {
+    const tagLookup = new Map<string, string>((tagsHint ?? []).map((t) => [t.id, t.name]));
+    return (await this.listPages()).map((w) => {
+      const tz = w.settings?.timezone;
+      return {
+        id: String(w.id),
+        name: String(w.name),
+        active: Boolean(w.active || w.activeVersionId),
+        isArchived: Boolean(w.isArchived),
+        versionId: w.versionId,
+        activeVersionId: w.activeVersionId,
+        timezone: typeof tz === 'string' && tz && tz !== 'DEFAULT' ? tz : undefined,
+        checksum: w.checksum,
+        updatedAt: w.updatedAt ?? new Date().toISOString(),
+        createdAt: w.createdAt,
+        tags: normalizeTags(w.tags, tagLookup),
+      };
+    });
+  }
+
+  /** Trigger nodes per workflow: the published ones when they differ from the draft. */
+  async listTriggers(workflows: WorkflowSummary[]): Promise<WorkflowTriggers[]> {
+    const targets = workflows.filter((w) => !w.isArchived);
+    if (targets.length === 0) return [];
+    const rows = await this.listPages(['id', 'nodes']);
+    if (rows.length > 0 && !rows.some((r) => Array.isArray(r.nodes))) {
+      throw new Error('This n8n does not return nodes in the workflow list');
+    }
+    const draft = new Map(rows.map((r) => [String(r.id), r.nodes]));
+    const result: WorkflowTriggers[] = targets.map((w) => {
+      const nodes = draft.get(w.id);
+      return { workflowId: w.id, nodes: Array.isArray(nodes) ? triggersOf(nodes) : null };
+    });
+
+    const stale = targets.filter((w) => w.activeVersionId && w.activeVersionId !== w.versionId);
+    const load = async () => {
+      for (let w = stale.shift(); w; w = stale.shift()) {
+        const slot = result.find((r) => r.workflowId === w.id)!;
+        try {
+          const one = await this.request<{ activeVersion?: { nodes?: unknown } }>(
+            `/workflows/${encodeURIComponent(w.id)}`
+          );
+          const nodes = one?.activeVersion?.nodes;
+          slot.nodes = Array.isArray(nodes) ? triggersOf(nodes) : null;
+        } catch {
+          slot.nodes = null;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 5 }, load));
+    return result;
+  }
+
+  async activateVersion(workflowId: string, versionId: string): Promise<void> {
+    await this.request(`/workflows/${encodeURIComponent(workflowId)}/activate`, {
+      method: 'POST',
+      body: JSON.stringify({ versionId }),
+    });
+  }
+
+  async getInstanceTimezone(): Promise<string> {
+    try {
+      const s = await this.request<{ timezone?: unknown }>('/settings');
+      if (typeof s?.timezone === 'string' && s.timezone) return s.timezone;
+    } catch {
+      // fall through to the browser's zone
+    }
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
 
   async createWorkflow(options: { name?: string; tagIds?: string[] }): Promise<WorkflowSummary> {
