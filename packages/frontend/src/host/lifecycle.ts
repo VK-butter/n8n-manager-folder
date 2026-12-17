@@ -494,7 +494,6 @@ export function startPlugin(): HostController {
     } else {
       await n8nApi.togglePublish(workflow, on);
     }
-    await refreshData();
   };
 
   // Created before the key listener below, so that keys are kept from n8n before they are acted on

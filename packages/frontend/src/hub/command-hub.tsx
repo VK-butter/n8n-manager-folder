@@ -12,8 +12,8 @@ export interface CommandHubDeps {
   nonce: string;
   n8nApi: Pick<N8nRestClient, 'listTriggers' | 'getInstanceTimezone' | 'getPublished'>;
   shared(): Pick<PluginState, 'workflows' | 'folders' | 'assignments' | 'error'>;
-  refreshShared(): Promise<void>;
-  switchWorkflow(workflow: WorkflowSummary, on: boolean, versionId?: string): Promise<void>; // switches, then waits for a refresh that started afterwards
+  refreshShared(): Promise<void>; // ends after a refresh that started with or after this call; never rejects
+  switchWorkflow(workflow: WorkflowSummary, on: boolean, versionId?: string): Promise<void>;
   openWorkflow(id: string): void;
   onOpenChange(open: boolean): void;
 }
@@ -83,7 +83,7 @@ export function createCommandHub(deps: CommandHubDeps): {
   let request = 0; // the newest load; older answers are dropped
   let refreshing = 0; // own calls of refreshShared that are running
   const versions = loadVersions();
-  const switching = new Map<string, boolean>(); // workflow id -> to on or to off
+  const switching = new Map<string, boolean>(); // workflow id -> a list can still be from before its switch-off
 
   const close = contained(() => {
     if (!page) return;
@@ -135,7 +135,7 @@ export function createCommandHub(deps: CommandHubDeps): {
     const before = versions.size;
     for (const w of deps.shared().workflows) {
       const kept = versions.get(w.id);
-      if (!kept || !w.active || switching.get(w.id) === false) continue;
+      if (!kept || !w.active || switching.get(w.id)) continue;
       if (kept.versionId === w.activeVersionId) triggers?.set(w.id, kept.nodes); // until the triggers are read again
       versions.delete(w.id);
     }
@@ -200,38 +200,34 @@ export function createCommandHub(deps: CommandHubDeps): {
     const on = !job.active; // the opposite of what the user saw
     if (switching.has(id)) throw new Error('It is still being switched. Try again in a moment.');
     const openedAs = page;
-    let previous: Version | undefined;
-    let kept: Version | undefined;
-    switching.set(id, on);
-    try {
+    const remembered = versions.get(id)?.versionId; // before the read, as a refresh during it may drop the entry
+    const change = async () => {
       const now = await deps.n8nApi.getPublished(id); // the list can be old
-      if (now.active === on) {
-        await deps.refreshShared(); // a colleague did it, and may have published something newer
-      } else {
-        if (!on && now.activeVersionId) {
-          // Before the request, so that a page reload during it loses nothing
-          previous = versions.get(id);
-          kept = { versionId: now.activeVersionId, nodes: now.nodes };
-          versions.set(id, kept);
-          saveVersions(versions);
-        }
-        await deps.switchWorkflow({ ...workflow, checksum: now.checksum }, on, on ? versions.get(id)?.versionId : undefined);
+      if (now.active === on) return; // a colleague did it, and may have published something newer
+      if (on && !remembered && now.versionId !== workflow.versionId) {
+        throw new Error('It was changed in n8n a moment ago. Check it and switch it on again.');
       }
-    } catch (err) {
-      const { status: answer } = err as { status?: number };
-      // Without an answer it may have been switched off all the same. If not, the version goes once it is seen on.
-      if (answer !== undefined && kept && versions.get(id) === kept) {
-        if (previous) versions.set(id, previous);
-        else versions.delete(id);
+      if (!on && now.activeVersionId) {
+        // Before the request, so that a page reload during it loses nothing
+        versions.set(id, { versionId: now.activeVersionId, nodes: now.nodes });
         saveVersions(versions);
       }
-      switching.delete(id);
-      if (answer === 409) await deps.refreshShared();
-      // Nobody sees the message of a page that is gone
-      if (page !== openedAs) console.warn(`[n8n-manager-folder] Could not switch ${on ? 'on' : 'off'} ${workflow.name}:`, err);
-      throw err;
-    }
+      await deps.switchWorkflow({ ...workflow, checksum: now.checksum }, on, on ? remembered : undefined);
+    };
+    switching.set(id, !on);
+    const failure = await change().then(() => null, (err: unknown) => ({ err }));
+    // An error does not say whether n8n switched it. The list does, if it is read from here on.
+    const refreshed = deps.refreshShared();
+    switching.set(id, false);
+    await refreshed;
     switching.delete(id);
+    if (failure) {
+      // Nobody sees the message of a page that is gone
+      if (page !== openedAs) {
+        console.warn(`[n8n-manager-folder] Could not switch ${on ? 'on' : 'off'} ${workflow.name}:`, failure.err);
+      }
+      throw failure.err;
+    }
     const failed = deps.shared().error;
     if (!failed || !page) return;
     status = 'error'; // switched, but the list on screen is from before

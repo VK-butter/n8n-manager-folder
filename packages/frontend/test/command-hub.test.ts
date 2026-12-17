@@ -7,6 +7,7 @@ import { startPlugin, type HostController } from '../src/host/lifecycle.js';
 const ENTRY = '[data-n8n-command-hub-entry]';
 const PAGE = '[data-n8n-command-hub-host]';
 const GONE = "The version that was running is no longer in n8n's history. Open the workflow to publish it.";
+const CHANGED = 'It was changed in n8n a moment ago. Check it and switch it on again.';
 const CONFLICT = 'Workflow was changed by someone else';
 const HOST = `
   <div id="n8n-app"><main id="content"><div class="app-grid">
@@ -811,7 +812,7 @@ describe('switching', () => {
     expect(checked()).toBe('true');
   });
 
-  it('keeps an earlier version when a later switch-off fails', async () => {
+  it('forgets an earlier version when a refused switch-off shows that it runs', async () => {
     await open();
     before = refuse('/bootstrap', 500);
     await click(toggle()); // done, but the page still shows it on
@@ -822,27 +823,110 @@ describe('switching', () => {
     expect(alerts().join()).toContain('Refused with 403');
     flows[0]!.activeVersionId = null;
     before = () => {};
-    await click(tryAgain());
-    expect(checked()).toBe('false');
+    altH();
+    vi.setSystemTime(TEN);
+    await open();
+    expect(isOff()).toBe(true); // at the draft's 10:00
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"v2"');
+  });
+
+  /** n8n switches it off, but the answer is an error. */
+  const offWithout = (id: string, answer: unknown) => (call: string) => {
+    if (call !== `POST /rest/workflows/${id}/deactivate {"expectedChecksum":"v2:v1"}`) return;
+    flows.find((f) => f.id === id)!.activeVersionId = null;
+    throw answer;
+  };
+
+  it.each<[string, unknown, boolean]>([
+    ['Refused with 504', 504, false],
+    ['Refused with 504', 504, true],
+    ['Failed to fetch', new TypeError('Failed to fetch'), false],
+    ['Failed to fetch', new TypeError('Failed to fetch'), true],
+  ])('keeps the version when a switch-off works but answers "%s" (%s, page reloaded: %s)', async (message, answer, again) => {
+    await open();
+    before = offWithout('a', answer);
+    await click(toggle());
+    expect(alerts()[0]).toContain(message);
+    expect(isOff()).toBe(true); // the refresh shows what really happened, still at 09:00
+    if (again) {
+      reload();
+      await open();
+    }
     await click(toggle());
     expect(posts().at(-1)).toContain('"v1"');
   });
 
-  it('keeps the version when the answer to a switch-off is lost', async () => {
+  it('keeps the version when neither the switch-off nor the refresh after it has an answer', async () => {
     await open();
     before = (call) => {
-      if (!call.includes('deactivate')) return;
-      flows[0]!.activeVersionId = null;
-      throw new TypeError('Failed to fetch');
+      offWithout('a', 504)(call);
+      refuse('/bootstrap', 504)(call);
     };
     await click(toggle());
-    expect(alerts()[0]).toContain('Failed to fetch');
+    expect(checked()).toBe('true'); // nothing newer is known
     before = () => {};
-    reload();
-    await open();
+    await click(toggle()); // only refreshes
     expect(isOff()).toBe(true);
     await click(toggle());
+    expect(posts()).toHaveLength(2);
     expect(posts().at(-1)).toContain('"v1"');
+  });
+
+  it('keeps the version when the answer is lost during an older refresh', async () => {
+    flows = [edited('a', 'One'), edited('b', 'Two')];
+    await open();
+    const old = gate();
+    let lists = 0;
+    before = (call) => {
+      offWithout('b', new TypeError('Failed to fetch'))(call);
+      return call === 'GET /rest/workflows' && (lists += 1) === 1 ? old.closed : undefined;
+    };
+    await click(toggle('One')); // its refresh has read the list, with Two still on
+    await click(toggle('Two'));
+    expect(alerts()).toEqual([]); // waits for a refresh of its own
+    old.release();
+    await settle();
+    expect(lists).toBe(2);
+    expect(alerts()[0]).toContain('Failed to fetch');
+    expect([checked('One'), checked('Two')]).toEqual(['false', 'false']);
+    await click(toggle('Two'));
+    expect(posts().at(-1)).toBe('POST /rest/workflows/b/activate {"versionId":"v1","expectedChecksum":"v2:null"}');
+  });
+
+  it('keeps the version when a refresh sees it on while it is being switched on', async () => {
+    await open();
+    await click(toggle());
+    const { closed, release } = gate();
+    let held = false;
+    before = (call) => {
+      if (call !== 'GET /rest/workflows/a' || held) return undefined;
+      held = true;
+      return closed;
+    };
+    await click(toggle());
+    flows[0]!.activeVersionId = 'v1';
+    saved();
+    await settle();
+    flows[0]!.activeVersionId = null;
+    release();
+    await settle();
+    expect(posts().at(-1)).toContain('"v1"');
+  });
+
+  it('does not publish a draft that is no longer the one on screen', async () => {
+    flows[0]!.activeVersionId = null;
+    vi.setSystemTime(TEN);
+    await open();
+    flows[0]!.versions.v3 = at(10);
+    flows[0]!.versionId = 'v3'; // a colleague saves
+    await click(toggle());
+    expect(posts()).toEqual([]);
+    expect(alerts()[0]).toContain(CHANGED);
+    expect(checked()).toBe('false');
+    await click(toggle());
+    expect(posts()).toEqual(['POST /rest/workflows/a/activate {"versionId":"v3","expectedChecksum":"v3:null"}']);
+    expect(checked()).toBe('true');
   });
 
   it('forgets the version when the workflow is published in the editor', async () => {
@@ -985,6 +1069,15 @@ describe('keys', () => {
     await settle();
     expect(moved.defaultPrevented).toBe(true);
     expect(picked().dataset.cell).toBe('3-10');
+  });
+
+  it("lets n8n's own synthetic Cmd+K through, which opens its command bar", async () => {
+    await open();
+    const heard = onDocument(['keydown']);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', metaKey: true, bubbles: true, cancelable: true }));
+    expect(heard).toEqual(['keydown in capture k', 'keydown k']);
+    press({ key: 'k', code: 'KeyK', metaKey: true }); // by a person
+    expect(heard).toHaveLength(2);
   });
 
   it('lets only the keys of a menu through to a menu', async () => {

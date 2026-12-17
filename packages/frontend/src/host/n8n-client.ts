@@ -63,6 +63,7 @@ export interface WorkflowTriggers {
 export interface PublishedState {
   active: boolean;
   activeVersionId: string | null;
+  versionId?: string; // the newest draft
   checksum?: string; // an older n8n may not send one
   nodes: TriggerNode[] | null;
 }
@@ -205,7 +206,7 @@ export class N8nRestClient {
     return result;
   }
 
-  /** What runs right now. With its checksum, n8n refuses (409) to switch anything newer. */
+  /** What runs right now, and the newest draft. With its checksum, n8n refuses (409) to switch anything newer. */
   async getPublished(workflowId: string): Promise<PublishedState> {
     const one = await this.request<RawWorkflow & { activeVersion?: { nodes?: unknown } | null }>(
       `/workflows/${encodeURIComponent(workflowId)}`
@@ -214,6 +215,7 @@ export class N8nRestClient {
     return {
       active: Boolean(one?.active || one?.activeVersionId),
       activeVersionId: one?.activeVersionId ?? null,
+      versionId: one?.versionId,
       checksum: one?.checksum,
       nodes: Array.isArray(nodes) ? triggersOf(nodes) : null,
     };

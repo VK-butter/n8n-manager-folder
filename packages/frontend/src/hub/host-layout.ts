@@ -49,6 +49,8 @@ export const wantsEscape = (e: Event): boolean => Boolean(sourceOf(e)?.closest(C
 
 /** While the page is open, n8n hears only what happens in its own fields and dialogs, and the keys that move in its menus. */
 export function isForHost(e: Event): boolean {
+  // n8n sends these to itself: its search button opens the command bar with a Cmd+K. A person's key never has this target.
+  if (e.target === document) return true;
   if ((e as KeyboardEvent).key === 'Escape' && hasOpenLayer()) return true;
   const source = sourceOf(e);
   if (source?.closest(CONTROLS)) return true;
