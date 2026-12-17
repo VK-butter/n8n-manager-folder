@@ -439,6 +439,7 @@ describe('IsometricRelationMap native icon rendering & error fallback (#23)', ()
       })),
       createFolder: vi.fn(),
       updateFolder: vi.fn(),
+      reorderFolders: vi.fn(async () => []),
       deleteFolder: vi.fn(),
       assignWorkflow: vi.fn(),
       deleteAssignment: vi.fn(),
