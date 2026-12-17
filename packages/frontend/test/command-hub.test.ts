@@ -7,16 +7,19 @@ import { startPlugin, type HostController } from '../src/host/lifecycle.js';
 const ENTRY = '[data-n8n-command-hub-entry]';
 const PAGE = '[data-n8n-command-hub-host]';
 const GONE = "The version that was running is no longer in n8n's history. Open the workflow to publish it.";
+const CONFLICT = 'Workflow was changed by someone else';
 const HOST = `
   <div id="n8n-app"><main id="content"><div class="app-grid">
     <aside id="sidebar"><div id="side-menu">
       <div class="head"><a id="logo" href="/">n8n</a><button id="collapse" type="button"><svg></svg></button></div>
       <div class="scroll"><div><div data-test-id="project-home-menu-item"><a id="home" role="menuitem" href="/home/workflows"><span>Overview</span></a></div></div></div>
-      <div class="bottom"><div data-test-id="help"><div id="help" role="menuitem">Help</div></div></div>
+      <div class="bottom" role="menu"><div data-test-id="help"><div id="help" role="menuitem">Help</div></div></div>
     </div></aside>
     <main id="content"><div data-test-id="canvas-wrapper"><div id="node" tabindex="0"></div></div><input id="field"></main>
   </div></main></div>
-  <div role="dialog"><button id="in-dialog" type="button">OK</button></div>`;
+  <div class="el-overlay" style="display: none"><div class="el-drawer" role="dialog" style="display: flex"></div></div>
+  <div id="overlay" class="el-overlay" style="display: none"><div class="el-drawer" role="dialog" style="display: flex"><button id="in-dialog" type="button">OK</button></div></div>
+  <div id="popup" style="display: none"><div role="menu"><div id="in-menu" role="menuitem" tabindex="-1">Sign out</div></div></div>`;
 
 type Nodes = unknown[];
 interface Flow {
@@ -71,6 +74,9 @@ async function server(input: RequestInfo | URL, init?: RequestInit): Promise<Res
     }
     const flow = flows.find((f) => f.id === id);
     if (!flow) return json({ data: {} });
+    const checksum = `${flow.versionId}:${flow.activeVersionId}`; // only a single workflow comes with one
+    const expected = init?.body && (JSON.parse(String(init.body)) as { expectedChecksum?: string }).expectedChecksum;
+    if (expected && expected !== checksum) return json({ message: CONFLICT }, 409);
     if (action === 'activate') {
       const { versionId } = JSON.parse(String(init!.body)) as { versionId: string };
       if (!flow.versions[versionId]) return json({ message: 'Version not found' }, 404);
@@ -79,13 +85,14 @@ async function server(input: RequestInfo | URL, init?: RequestInit): Promise<Res
       flow.activeVersionId = null;
     }
     const nodes = flow.activeVersionId && flow.versions[flow.activeVersionId];
-    return json({ data: { ...flow, activeVersion: nodes ? { nodes } : null } });
+    return json({ data: { ...flow, checksum, activeVersion: nodes ? { nodes } : null } });
   };
   // Reads see the state at the moment they arrive, so one that is held back answers with the older state.
   const answer = init?.method ? null : read();
   try {
     await before(call);
   } catch (status) {
+    if (status instanceof Error) throw status; // the connection broke
     return json({ message: `Refused with ${status}` }, status as number);
   }
   return answer ?? read();
@@ -111,6 +118,7 @@ const isOff = () => row()!.classList.contains('is-off');
 const toggle = (name = 'Report') => row(name)!.querySelector<HTMLElement>('[role="switch"]')!;
 const checked = (name?: string) => toggle(name).getAttribute('aria-checked');
 const alerts = () => [...root().querySelectorAll('[role="alert"]')].map((e) => e.textContent);
+const tryAgain = () => [...root().querySelectorAll('button')].find((b) => b.textContent === 'Try again')!;
 const reads = () => calls.filter((c) => c === 'GET /rest/workflows nodes').length;
 const posts = () => calls.filter((c) => c.startsWith('POST') && c.includes('activate'));
 const press = (init: KeyboardEventInit, target: EventTarget = document.body, type = 'keydown') => {
@@ -125,9 +133,10 @@ const folderModal = () =>
   document
     .querySelector('[data-n8n-folder-portal-host]')
     ?.shadowRoot?.querySelector('[data-testid="fm-hub-modal"]') ?? null;
-type Hooks = Record<string, Record<string, Array<() => void>>>;
+type Hooks = Record<string, Record<string, Array<(store?: unknown, payload?: unknown) => void>>>;
 const page_ = window as unknown as { n8nExternalHooks?: Hooks };
-const runHook = (group: string, name: string) => page_.n8nExternalHooks![group]![name]!.forEach((fn) => fn());
+const runHook = (group: string, name: string, payload?: unknown) =>
+  page_.n8nExternalHooks![group]![name]!.forEach((fn) => fn({}, payload));
 const navigate = () => runHook('main', 'routeChange');
 const saved = () => runHook('workflow', 'afterUpdate');
 async function open() {
@@ -328,6 +337,65 @@ describe('opening and closing', () => {
     expect(page()).not.toBeNull();
   });
 
+  it.each(['overlay', 'popup'])('leaves Escape to n8n while its %s is visible, wherever focus is', async (id) => {
+    await open();
+    const layer = document.getElementById(id)!;
+    layer.style.display = '';
+    const heard = onDocument(['keydown']);
+    press({ key: 'Escape' });
+    press({ key: 'Escape' }, root().querySelector('h1')!);
+    press({ key: 'Escape' }, document.getElementById('collapse')!);
+    expect(heard).toHaveLength(6);
+    expect(page()).not.toBeNull();
+    layer.style.display = 'none'; // n8n keeps it in the page
+    press({ key: 'Escape' });
+    expect(page()).toBeNull();
+    expect(heard).toHaveLength(6);
+  });
+
+  it('closes on Escape when the dialog is behind the page', async () => {
+    await open();
+    document.getElementById('overlay')!.style.display = '';
+    const top = vi.spyOn(document, 'elementFromPoint').mockImplementation(() => page());
+    press({ key: 'Escape' });
+    top.mockRestore();
+    expect(page()).toBeNull();
+  });
+
+  it('finds its place once the sidebar appears', async () => {
+    const sidebar = document.getElementById('sidebar')!;
+    const parent = sidebar.parentElement!;
+    sidebar.remove();
+    await open();
+    expect(page()!.style.left).toBe('0px');
+    sidebar.getBoundingClientRect = () => new DOMRect(0, 40, 200, 700);
+    parent.prepend(sidebar);
+    vi.advanceTimersByTime(1000);
+    expect([page()!.style.left, page()!.style.top]).toEqual(['200px', '40px']);
+  });
+
+  it('closes with one warning and stops watching when it cannot find its place', async () => {
+    const broken = vi.spyOn(document.getElementById('sidebar')!, 'getBoundingClientRect').mockImplementation(() => {
+      throw new Error('no layout');
+    });
+    await open();
+    window.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(3000);
+    broken.mockRestore();
+    expect(page()).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves Alt+F alone while typing in its search', async () => {
+    await open();
+    const event = new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', altKey: true, bubbles: true, cancelable: true, composed: true });
+    Object.defineProperty(event, 'target', { value: page() }); // what a browser shows outside the Shadow Root; happy-dom does not
+    root().querySelector('input')!.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(page()).not.toBeNull();
+    expect(folderModal()).toBeNull();
+  });
+
   it('moves focus to the heading and gives it back', async () => {
     const node = document.getElementById('node')!;
     node.focus();
@@ -447,7 +515,7 @@ describe('loading', () => {
     expect(alerts()[0]).toContain('500');
     expect(reads()).toBe(0);
     before = () => {};
-    await click([...root().querySelectorAll('button')].find((b) => b.textContent === 'Try again')!);
+    await click(tryAgain());
     expect(alerts()).toEqual([]);
     expect(row()).toBeDefined();
     expect(reads()).toBe(1);
@@ -462,7 +530,7 @@ describe('loading', () => {
 });
 
 describe('a refresh that is asked for during another', () => {
-  it('runs once more, and every caller waits for the last run', async () => {
+  it('runs once more for any number of calls, and shows the last answer', async () => {
     const first = gate();
     let lists = 0;
     before = (call) => (call === 'GET /rest/workflows' && (lists += 1) === 1 ? first.closed : undefined);
@@ -481,6 +549,28 @@ describe('a refresh that is asked for during another', () => {
 });
 
 describe('switching', () => {
+  it('ends no switch before the refresh that started after it', async () => {
+    flows = [edited('a', 'One'), edited('b', 'Two')];
+    await open();
+    const gates = [gate(), gate()];
+    let lists = 0;
+    before = (call) => (call === 'GET /rest/workflows' ? gates[lists++]!.closed : undefined);
+    const busy = () => ['One', 'Two'].map((name) => toggle(name).getAttribute('aria-disabled') === 'true');
+    await click(toggle('One')); // starts a refresh
+    await click(toggle('Two')); // is saved during it, and asks for another
+    expect(lists).toBe(1);
+    expect(busy()).toEqual([true, true]);
+    gates[0]!.release();
+    await settle();
+    expect(lists).toBe(2);
+    expect(busy()).toEqual([true, true]);
+    gates[1]!.release();
+    await settle();
+    expect(lists).toBe(2);
+    expect(busy()).toEqual([false, false]);
+    expect([checked('One'), checked('Two')]).toEqual(['false', 'false']);
+  });
+
   it('switches the version that ran before back on, not the newer draft', async () => {
     await open();
     expect(checked()).toBe('true');
@@ -490,8 +580,8 @@ describe('switching', () => {
     expect(checked()).toBe('false');
     await click(toggle());
     expect(posts()).toEqual([
-      'POST /rest/workflows/a/deactivate {}',
-      'POST /rest/workflows/a/activate {"versionId":"v1"}',
+      'POST /rest/workflows/a/deactivate {"expectedChecksum":"v2:v1"}',
+      'POST /rest/workflows/a/activate {"versionId":"v1","expectedChecksum":"v2:null"}',
     ]);
     expect(checked()).toBe('true');
     expect(alerts()).toEqual([]);
@@ -510,8 +600,9 @@ describe('switching', () => {
   it('remembers the version when the page is reloaded before the refresh ends', async () => {
     await open();
     const { closed, release } = gate();
-    before = (call) => (call.startsWith('GET') ? closed : undefined);
+    before = (call) => (call.startsWith('GET') && call !== 'GET /rest/workflows/a' ? closed : undefined);
     await click(toggle());
+    expect(posts()).toHaveLength(1);
     before = () => {};
     reload();
     release();
@@ -548,7 +639,7 @@ describe('switching', () => {
     await open();
     expect(isOff()).toBe(true); // at the draft's 10:00
     await click(toggle());
-    expect(posts()).toEqual(['POST /rest/workflows/a/activate {"versionId":"v2"}']);
+    expect(posts()).toEqual(['POST /rest/workflows/a/activate {"versionId":"v2","expectedChecksum":"v2:null"}']);
   });
 
   it('forgets the version once the workflow was seen switched on, even with the page closed', async () => {
@@ -647,6 +738,166 @@ describe('switching', () => {
     expect(checked()).toBe('true'); // still at 09:00
   });
 
+  const publishV3 = () => {
+    flows[0]!.versions.v3 = at(9);
+    flows[0]!.activeVersionId = flows[0]!.versionId = 'v3';
+  };
+
+  it('brings back the version that a colleague published while the page was open', async () => {
+    await open();
+    publishV3();
+    flows[0]!.versionId = 'v2';
+    await click(toggle());
+    expect(isOff()).toBe(true);
+    expect(posts()).toEqual(['POST /rest/workflows/a/deactivate {"expectedChecksum":"v2:v3"}']);
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"versionId":"v3"');
+  });
+
+  it('never replaces the version that a colleague switched on in the meantime', async () => {
+    await open();
+    await click(toggle());
+    publishV3();
+    await click(toggle());
+    expect(posts()).toHaveLength(1); // the switch-off
+    expect(flows[0]!.activeVersionId).toBe('v3');
+    expect(checked()).toBe('true');
+    expect(alerts()).toEqual([]);
+  });
+
+  it('sends nothing when a colleague switched it off in the meantime', async () => {
+    flows[0]!.versions.v2 = at(9);
+    await open();
+    flows[0]!.activeVersionId = null;
+    await click(toggle());
+    expect(posts()).toEqual([]);
+    expect(checked()).toBe('false');
+    expect(alerts()).toEqual([]);
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"v2"'); // not switched off here, so its draft
+  });
+
+  it('shows the new state when a colleague is faster than the request', async () => {
+    await open();
+    before = (call) => {
+      if (call.includes('deactivate')) publishV3();
+    };
+    await click(toggle());
+    expect(alerts()[0]).toContain(CONFLICT);
+    expect(flows[0]!.activeVersionId).toBe('v3');
+    expect(checked()).toBe('true');
+    expect(reads()).toBe(2);
+
+    before = () => {};
+    await click(toggle());
+    before = (call) => {
+      if (call.includes('/activate')) publishV3();
+    };
+    flows[0]!.versionId = 'v2';
+    await click(toggle());
+    expect(alerts()[0]).toContain(CONFLICT);
+    expect(checked()).toBe('true');
+  });
+
+  it('does not switch when the workflow cannot be read first', async () => {
+    flows[0]!.versionId = 'v1'; // so that only a switch reads it
+    await open();
+    before = (call) => {
+      if (call === 'GET /rest/workflows/a') throw 403;
+    };
+    await click(toggle());
+    expect(alerts()[0]).toContain('Refused with 403');
+    expect(posts()).toEqual([]);
+    expect(checked()).toBe('true');
+  });
+
+  it('keeps an earlier version when a later switch-off fails', async () => {
+    await open();
+    before = refuse('/bootstrap', 500);
+    await click(toggle()); // done, but the page still shows it on
+    expect(checked()).toBe('true');
+    flows[0]!.activeVersionId = 'v1'; // on again elsewhere
+    before = refuse('/deactivate', 403);
+    await click(toggle());
+    expect(alerts().join()).toContain('Refused with 403');
+    flows[0]!.activeVersionId = null;
+    before = () => {};
+    await click(tryAgain());
+    expect(checked()).toBe('false');
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"v1"');
+  });
+
+  it('keeps the version when the answer to a switch-off is lost', async () => {
+    await open();
+    before = (call) => {
+      if (!call.includes('deactivate')) return;
+      flows[0]!.activeVersionId = null;
+      throw new TypeError('Failed to fetch');
+    };
+    await click(toggle());
+    expect(alerts()[0]).toContain('Failed to fetch');
+    before = () => {};
+    reload();
+    await open();
+    expect(isOff()).toBe(true);
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"v1"');
+  });
+
+  it('forgets the version when the workflow is published in the editor', async () => {
+    await open();
+    await click(toggle());
+    altH();
+    for (const odd of [undefined, null, 'a', {}, { workflowId: 5 }, { workflowId: 'other' }]) runHook('workflow', 'published', odd);
+    runHook('workflow', 'published', { workflowId: 'a', versionId: 'v3' });
+    runHook('workflow', 'unpublished', { workflowId: 'a' });
+    reload();
+    vi.setSystemTime(TEN);
+    await open();
+    expect(isOff()).toBe(true); // at the draft's 10:00
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"v2"');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('is not confused by a publish hook with an odd payload', async () => {
+    await open();
+    await click(toggle());
+    for (const odd of [undefined, null, 'a', {}, { workflowId: 5 }, { workflowId: 'other' }]) runHook('workflow', 'published', odd);
+    await settle();
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"v1"');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps n8n's own message for a 404 that is not about the version", async () => {
+    await open();
+    await click(toggle());
+    before = refuse('/activate', 404);
+    await click(toggle());
+    expect(alerts()[0]).toContain('Refused with 404');
+    expect(alerts()[0]).not.toContain(GONE);
+    expect(posts()).toHaveLength(2);
+  });
+
+  it.each([false, true])('leaves one warning when a switch fails after the page was closed (opened again: %s)', async (again) => {
+    await open();
+    const { closed, release } = gate();
+    before = async (call) => {
+      if (!call.includes('deactivate')) return;
+      await closed;
+      throw 403;
+    };
+    await click(toggle());
+    altH();
+    if (again) await open();
+    expect(warn).not.toHaveBeenCalled();
+    release();
+    await settle();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it('ends two quick switches on the real state', async () => {
     flows = [edited('a', 'One'), edited('b', 'Two')];
     await open();
@@ -676,7 +927,7 @@ describe('switching', () => {
     await click(toggle());
     expect(alerts()[0]).toContain('500');
     before = () => {};
-    await click([...root().querySelectorAll('button')].find((b) => b.textContent === 'Try again')!);
+    await click(tryAgain());
     expect(checked()).toBe('false');
     await click(toggle());
     expect(posts().at(-1)).toContain('"v1"');
@@ -704,8 +955,14 @@ describe('keys', () => {
     const events = targets.flatMap(all);
     expect(heard).toEqual([]);
     expect(events.some((e) => e.defaultPrevented)).toBe(false);
-    all(document.getElementById('node')!); // Shift+Tab can bring focus back to the canvas behind
-    expect(heard).toEqual([]);
+    // Focus can also be behind the page, or on a part of n8n that is neither a field nor a dialog
+    for (const id of ['node', 'collapse', 'home', 'in-menu']) {
+      const events = all(document.getElementById(id)!);
+      expect(events.some((e) => e.defaultPrevented), id).toBe(false);
+    }
+    // ArrowDown is for menus, and all() presses it on the two menu items
+    expect(heard).toEqual(['keydown in capture ArrowDown', 'keydown ArrowDown', 'keydown in capture ArrowDown', 'keydown ArrowDown']);
+    heard.length = 0;
     press({ key: 'Escape' }); // the key that closes it is not for n8n either
     expect(page()).toBeNull();
     expect(heard).toEqual([]);
@@ -730,7 +987,26 @@ describe('keys', () => {
     expect(picked().dataset.cell).toBe('3-10');
   });
 
+  it('lets only the keys of a menu through to a menu', async () => {
+    await open();
+    const heard = onDocument(['keydown', 'keyup']);
+    const item = document.getElementById('in-menu')!;
+    const through = ['Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab'];
+    for (const key of through) {
+      expect(press({ key }, item).defaultPrevented).toBe(false);
+      press({ key }, item, 'keyup');
+    }
+    press({ key: 'Tab', shiftKey: true }, item);
+    expect(heard).toHaveLength(4 * through.length + 2);
+    heard.length = 0;
+    press({ key: 'Enter', ctrlKey: true }, item); // runs the workflow on the canvas
+    press({ key: 'Delete' }, item);
+    for (const key of ['Enter', ' ']) expect(press({ key }, document.getElementById('collapse')!).defaultPrevented).toBe(false);
+    expect(heard).toEqual([]);
+  });
+
   it("leaves n8n's own dialogs and fields alone", async () => {
+    document.getElementById('overlay')!.style.display = '';
     await open();
     const heard = onDocument(TYPES);
     all(document.getElementById('in-dialog')!);

@@ -54,6 +54,7 @@
   border-bottom: 1px solid var(--line);
 }
 .ch-root h1 { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.ch-root h1:focus-visible { outline: none; } /* takes focus only so that a screen reader starts here */
 .ch-root h1 span { margin-left: 10px; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--ink-2); }
 .ch-filters { display: flex; gap: 10px; min-width: 0; margin-left: auto; }
 .ch-root :is(select, input) {

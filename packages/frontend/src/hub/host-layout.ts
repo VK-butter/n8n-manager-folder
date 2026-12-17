@@ -1,11 +1,14 @@
-// The only file of the hub that knows n8n's page: its sidebar, its canvas and its theme. It never changes a node of n8n's.
+// The only file of the hub that knows n8n's page: its sidebar, dialogs, menus and theme. It never changes a node of n8n's.
 import { h, render } from 'preact';
-import { HUB_ENTRY_ATTR, injectShadowStyles, isAuthenticatedAppPath } from '../host/version-and-anchors.js';
+import { HUB_ENTRY_ATTR, HUB_HOST_ATTR, injectShadowStyles, isAuthenticatedAppPath } from '../host/version-and-anchors.js';
 import { ActopusMark } from '../ui/Icons.js';
 
 const HOME_ITEM = '[data-test-id="project-home-menu-item"]';
-const CONTROLS = 'input, textarea, select, [contenteditable], [role="dialog"], .el-overlay, [data-test-id="ndv"]';
-const CANVAS = '[data-test-id="canvas-wrapper"]';
+const DIALOGS = 'dialog, [role="dialog"], [role="alertdialog"], .el-overlay';
+const CONTROLS = `input, textarea, select, [contenteditable], ${DIALOGS}`;
+const MENUS = '[role="menu"], [role="menuitem"], [role="listbox"], [role="option"]';
+const LAYERS = `${DIALOGS}, [role="menu"], [role="listbox"], .el-popover`;
+const MENU_KEYS = new Set(['Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Escape']);
 
 export const warn = (err: unknown) => console.warn('[n8n-manager-folder] Command Hub stopped after an error:', err);
 
@@ -21,13 +24,38 @@ export function contained<A extends unknown[]>(fn: (...args: A) => void, onError
   };
 }
 
-/** A field or a dialog of n8n's. What is typed there is n8n's. Ours are in Shadow Roots. */
-export const inHostControl = (target: EventTarget | null): boolean =>
-  target instanceof Element && target.getRootNode() === document && target.closest(CONTROLS) !== null;
+/** The element of the document that an event comes from: for one inside a Shadow Root, its host. */
+const sourceOf = (e: Event): Element | undefined =>
+  e.composedPath().find((n): n is Element => n instanceof Element && n.getRootNode() === document);
 
-/** The canvas itself, where keys delete, copy and add nodes. */
-export const inHostCanvas = (target: EventTarget | null): boolean =>
-  target instanceof Element && target.closest(CANVAS) !== null && !inHostControl(target);
+/** A closed dialog still says display: flex; it is the overlay around it that is not displayed. */
+const isShown = (el: Element): boolean => {
+  for (let n: Element | null = el; n; n = n.parentElement) if (getComputedStyle(n).display === 'none') return false;
+  return getComputedStyle(el).visibility !== 'hidden';
+};
+
+/** Our page is the topmost thing at the middle of this element. */
+const isBehindPage = (el: Element): boolean => {
+  const { left, top, width, height } = el.getBoundingClientRect();
+  return document.elementFromPoint(left + width / 2, top + height / 2)?.hasAttribute(HUB_HOST_ATTR) ?? false;
+};
+
+/** A dialog, menu or popover of n8n's is open above the page. n8n keeps closed ones in the document. */
+const hasOpenLayer = (): boolean =>
+  [...document.querySelectorAll(LAYERS)].some((el) => !el.closest('#sidebar') && isShown(el) && !isBehindPage(el));
+
+/** While the page is open: Escape belongs to n8n's field, dialog, menu or popover, and not to the page. */
+export const wantsEscape = (e: Event): boolean => Boolean(sourceOf(e)?.closest(CONTROLS)) || hasOpenLayer();
+
+/** While the page is open, n8n hears only what happens in its own fields and dialogs, and the keys that move in its menus. */
+export function isForHost(e: Event): boolean {
+  if ((e as KeyboardEvent).key === 'Escape' && hasOpenLayer()) return true;
+  const source = sourceOf(e);
+  if (source?.closest(CONTROLS)) return true;
+  if (!source?.closest(MENUS)) return false;
+  const { key, ctrlKey, metaKey, altKey } = e as KeyboardEvent;
+  return MENU_KEYS.has(key) && !ctrlKey && !metaKey && !altKey; // Ctrl+Enter runs the workflow on the canvas
+}
 
 // Sizes and colours follow n8n's own menu items: 3.x tokens, then 2.x tokens, then safe values.
 const ENTRY_CSS = `
@@ -61,10 +89,11 @@ const ENTRY_CSS = `
   }
 `;
 
-export function mountSidebarEntry({ nonce, onClick, onHostNavigation }: {
+export function mountSidebarEntry({ nonce, onClick, onHostNavigation, onCheck }: {
   nonce: string;
   onClick(): void;
   onHostNavigation(): void;
+  onCheck(): void; // once a second, after the entry was checked
 }): { setCurrent(open: boolean): void; destroy(): void } {
   const host = document.createElement('div');
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -102,7 +131,10 @@ export function mountSidebarEntry({ nonce, onClick, onHostNavigation }: {
 
   document.addEventListener('click', watchClick, true);
   // n8n builds a new sidebar when it goes from the overview to the editor and back.
-  timer = setInterval(place, 1000);
+  timer = setInterval(() => {
+    place();
+    onCheck();
+  }, 1000);
   contained(() => {
     host.setAttribute(HUB_ENTRY_ATTR, 'true');
     injectShadowStyles(host.attachShadow({ mode: 'open' }), ENTRY_CSS, nonce);
@@ -112,10 +144,16 @@ export function mountSidebarEntry({ nonce, onClick, onHostNavigation }: {
   return { setCurrent, destroy };
 }
 
-/** Where the page goes: from the right edge and the top of the sidebar, or the whole window without one. */
-export function watchPageArea(onChange: (area: { left: number; top: number }) => void): () => void {
+/**
+ * Where the page goes: from the right edge and the top of the sidebar, or the whole window without one.
+ * `update` looks again, for a sidebar that n8n added later.
+ */
+export function watchPageArea(
+  onChange: (area: { left: number; top: number }) => void,
+  onError: () => void,
+): { update(): void; stop(): void } {
   let sidebar: HTMLElement | null = null;
-  const update = () => {
+  const update = contained(() => {
     const found = document.getElementById('sidebar');
     if (found !== sidebar) {
       sizes?.disconnect();
@@ -124,19 +162,22 @@ export function watchPageArea(onChange: (area: { left: number; top: number }) =>
     }
     const box = found?.getBoundingClientRect();
     onChange(box?.width ? { left: box.right, top: box.top } : { left: 0, top: 0 });
-  };
+  }, onError);
   const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
   window.addEventListener('resize', update);
   update();
-  return () => {
-    window.removeEventListener('resize', update);
-    sizes?.disconnect();
+  return {
+    update,
+    stop() {
+      window.removeEventListener('resize', update);
+      sizes?.disconnect();
+    },
   };
 }
 
 /** Calls back with n8n's theme now, and again whenever n8n changes it. */
-export function watchHostTheme(onChange: (theme: 'dark' | 'light') => void): () => void {
-  const update = () => {
+export function watchHostTheme(onChange: (theme: 'dark' | 'light') => void, onError: () => void): () => void {
+  const update = contained(() => {
     const theme = document.body.getAttribute('data-theme') || document.documentElement.getAttribute('data-theme');
     const isLight =
       theme === 'light' ||
@@ -145,7 +186,7 @@ export function watchHostTheme(onChange: (theme: 'dark' | 'light') => void): () 
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-color-scheme: light)').matches);
     onChange(isLight ? 'light' : 'dark');
-  };
+  }, onError);
   const observer = typeof MutationObserver === 'undefined' ? null : new MutationObserver(update);
   for (const node of [document.body, document.documentElement]) {
     observer?.observe(node, { attributes: true, attributeFilter: ['data-theme', 'class'] });

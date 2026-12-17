@@ -60,6 +60,13 @@ export interface WorkflowTriggers {
   nodes: TriggerNode[] | null; // null: could not be loaded
 }
 
+export interface PublishedState {
+  active: boolean;
+  activeVersionId: string | null;
+  checksum?: string; // an older n8n may not send one
+  nodes: TriggerNode[] | null;
+}
+
 const TRIGGER_TYPES = new Set(['n8n-nodes-base.webhook', 'n8n-nodes-base.cron', 'n8n-nodes-base.interval']);
 function triggersOf(nodes: unknown[]): TriggerNode[] {
   return (nodes as TriggerNode[]).filter((n) => {
@@ -188,11 +195,7 @@ export class N8nRestClient {
       for (let w = stale.shift(); w; w = stale.shift()) {
         const slot = result.find((r) => r.workflowId === w.id)!;
         try {
-          const one = await this.request<{ activeVersion?: { nodes?: unknown } }>(
-            `/workflows/${encodeURIComponent(w.id)}`
-          );
-          const nodes = one?.activeVersion?.nodes;
-          slot.nodes = Array.isArray(nodes) ? triggersOf(nodes) : null;
+          slot.nodes = (await this.getPublished(w.id)).nodes;
         } catch {
           slot.nodes = null;
         }
@@ -202,10 +205,24 @@ export class N8nRestClient {
     return result;
   }
 
-  async activateVersion(workflowId: string, versionId: string): Promise<void> {
+  /** What runs right now. With its checksum, n8n refuses (409) to switch anything newer. */
+  async getPublished(workflowId: string): Promise<PublishedState> {
+    const one = await this.request<RawWorkflow & { activeVersion?: { nodes?: unknown } | null }>(
+      `/workflows/${encodeURIComponent(workflowId)}`
+    );
+    const nodes = one?.activeVersion?.nodes;
+    return {
+      active: Boolean(one?.active || one?.activeVersionId),
+      activeVersionId: one?.activeVersionId ?? null,
+      checksum: one?.checksum,
+      nodes: Array.isArray(nodes) ? triggersOf(nodes) : null,
+    };
+  }
+
+  async activateVersion(workflowId: string, versionId: string, checksum?: string): Promise<void> {
     await this.request(`/workflows/${encodeURIComponent(workflowId)}/activate`, {
       method: 'POST',
-      body: JSON.stringify({ versionId }),
+      body: JSON.stringify({ versionId, ...(checksum ? { expectedChecksum: checksum } : {}) }),
     });
   }
 

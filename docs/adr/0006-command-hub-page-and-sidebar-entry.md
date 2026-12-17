@@ -17,15 +17,20 @@ The **Command Hub** is a page that people open many times a day to see what runs
    - It is part of `plugin.js`, as ADR-0004 asks.
 
 3. **Keys stay in the page**:
-   - n8n listens for shortcuts on `document`, partly in the capture phase, so stopping an event at our own element is too late. While the page is open, `keydown`, `keyup`, `copy`, `cut` and `paste` from the page, from `document.body` and from the canvas behind are stopped on `window`. The page gets its `keydown` as a copy that cannot leave the Shadow Root.
+   - n8n listens for shortcuts on `document`, partly in the capture phase, so stopping an event at our own element is too late. While the page is open, `keydown`, `keyup`, `copy`, `cut` and `paste` are stopped on `window`, wherever focus is. The page gets its `keydown` as a copy that cannot leave the Shadow Root.
+   - n8n's own fields and dialogs still get everything, and its menus get the keys that move in a menu. While a dialog, menu or popover of n8n's is visible above the page, `Escape` is n8n's and the page stays open.
+   - The browser's default actions are left alone, so Enter and Space still press a button of n8n's.
 
 4. **Switching on brings back the version that ran**:
-   - n8n publishes the newest draft. The page remembers the version of each workflow that it switches off, in memory and in `sessionStorage`, until it sees the workflow switched on.
+   - n8n publishes the newest draft. The page remembers the version of each workflow that it switches off, in memory and in `sessionStorage`, until it sees the workflow switched on or n8n reports that it was published.
+   - Each switch first reads the workflow. If somebody else already switched it, the page only refreshes. Otherwise it sends the checksum of that read, and n8n refuses with 409 if the workflow has changed since. The workflow list has no checksum.
 
 5. **Failure**:
    - An error closes the page or removes the entry and leaves one console warning. It does not set off the **Graceful Fallback**, which removes both when something else does.
 
 ## Consequences
 
-- A new n8n version may rename `#side-menu`, `#sidebar` or the canvas. That costs the entry, the position of the page, or the protection of a canvas that has focus. All three belong on the checklist for an n8n upgrade.
-- A version that somebody publishes elsewhere while the page is open is not known to it until the next refresh.
+- A new n8n version may rename `#side-menu` or `#sidebar`, or build its dialogs and menus without `role` and `.el-overlay`. That costs the entry, the position of the page, or the keys of a dialog that is open above the page. All three belong on the checklist for an n8n upgrade.
+- The page shows what somebody publishes elsewhere only after the next refresh, but a switch never replaces it.
+- An n8n that sends no checksum cannot refuse a change made between the read and the switch.
+- If a workflow was switched off here, and then published and switched off again in another browser, the page does not know. Switching it on brings back the version that it remembers.

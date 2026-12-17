@@ -3,14 +3,14 @@ import type { WorkflowSummary } from '@n8n-fm/shared';
 import type { N8nRestClient, TriggerNode } from '../host/n8n-client.js';
 import { HUB_HOST_ATTR, injectShadowStyles } from '../host/version-and-anchors.js';
 import type { PluginState } from '../ui/state.js';
-import { contained, inHostCanvas, mountSidebarEntry, warn, watchHostTheme, watchPageArea } from './host-layout.js';
+import { contained, isForHost, mountSidebarEntry, warn, watchHostTheme, watchPageArea } from './host-layout.js';
 import hubCss from './hub.css?inline';
 import { SchedulesView, type SchedulesViewProps } from './SchedulesView.js';
 import { buildJobs } from './week.js';
 
 export interface CommandHubDeps {
   nonce: string;
-  n8nApi: Pick<N8nRestClient, 'listTriggers' | 'getInstanceTimezone'>;
+  n8nApi: Pick<N8nRestClient, 'listTriggers' | 'getInstanceTimezone' | 'getPublished'>;
   shared(): Pick<PluginState, 'workflows' | 'folders' | 'assignments' | 'error'>;
   refreshShared(): Promise<void>;
   switchWorkflow(workflow: WorkflowSummary, on: boolean, versionId?: string): Promise<void>; // switches, then waits for a refresh that started afterwards
@@ -64,9 +64,16 @@ export function createCommandHub(deps: CommandHubDeps): {
   close(): void;
   isOpen(): boolean;
   sharedChanged(): void;
+  forget(workflowId: unknown): void; // it was published outside the hub
   destroy(): void;
 } {
-  let page: { host: HTMLElement; shadow: ShadowRoot; focusBefore: Element | null; stops: Array<() => void> } | null = null;
+  let page: {
+    host: HTMLElement;
+    shadow: ShadowRoot;
+    focusBefore: Element | null;
+    area?: ReturnType<typeof watchPageArea>;
+    stopTheme?: () => void;
+  } | null = null;
   let status: SchedulesViewProps['status'] = 'loading';
   let error: string | null = null;
   let theme: SchedulesViewProps['theme'] = 'dark';
@@ -80,7 +87,7 @@ export function createCommandHub(deps: CommandHubDeps): {
 
   const close = contained(() => {
     if (!page) return;
-    const { host, shadow, focusBefore, stops } = page;
+    const { host, shadow, focusBefore, area, stopTheme } = page;
     const hadFocus = document.activeElement === host || document.activeElement === document.body;
     page = null;
     request += 1;
@@ -89,7 +96,8 @@ export function createCommandHub(deps: CommandHubDeps): {
     status = 'loading';
     error = null;
     host.remove();
-    stops.forEach((stop) => stop());
+    area?.stop();
+    stopTheme?.();
     contained(() => render(null, shadow), () => {})();
     entry.setCurrent(false);
     deps.onOpenChange(false);
@@ -191,21 +199,39 @@ export function createCommandHub(deps: CommandHubDeps): {
     if (!job || !workflow) throw new Error('It is no longer in n8n.');
     const on = !job.active; // the opposite of what the user saw
     if (switching.has(id)) throw new Error('It is still being switched. Try again in a moment.');
-    if (workflow.active === on) return; // done elsewhere in the meantime; switching on again would publish the draft
+    const openedAs = page;
+    let previous: Version | undefined;
+    let kept: Version | undefined;
     switching.set(id, on);
-    if (!on && workflow.activeVersionId) {
-      // Before the request, so that a page reload during it loses nothing
-      versions.set(id, { versionId: workflow.activeVersionId, nodes: triggers?.get(id) ?? null });
-      saveVersions(versions);
-    }
     try {
-      await deps.switchWorkflow(workflow, on, on ? versions.get(id)?.versionId : undefined);
+      const now = await deps.n8nApi.getPublished(id); // the list can be old
+      if (now.active === on) {
+        await deps.refreshShared(); // a colleague did it, and may have published something newer
+      } else {
+        if (!on && now.activeVersionId) {
+          // Before the request, so that a page reload during it loses nothing
+          previous = versions.get(id);
+          kept = { versionId: now.activeVersionId, nodes: now.nodes };
+          versions.set(id, kept);
+          saveVersions(versions);
+        }
+        await deps.switchWorkflow({ ...workflow, checksum: now.checksum }, on, on ? versions.get(id)?.versionId : undefined);
+      }
     } catch (err) {
-      if (!on && versions.delete(id)) saveVersions(versions);
-      throw err;
-    } finally {
+      const { status: answer } = err as { status?: number };
+      // Without an answer it may have been switched off all the same. If not, the version goes once it is seen on.
+      if (answer !== undefined && kept && versions.get(id) === kept) {
+        if (previous) versions.set(id, previous);
+        else versions.delete(id);
+        saveVersions(versions);
+      }
       switching.delete(id);
+      if (answer === 409) await deps.refreshShared();
+      // Nobody sees the message of a page that is gone
+      if (page !== openedAs) console.warn(`[n8n-manager-folder] Could not switch ${on ? 'on' : 'off'} ${workflow.name}:`, err);
+      throw err;
     }
+    switching.delete(id);
     const failed = deps.shared().error;
     if (!failed || !page) return;
     status = 'error'; // switched, but the list on screen is from before
@@ -223,22 +249,26 @@ export function createCommandHub(deps: CommandHubDeps): {
     host.tabIndex = -1;
     Object.assign(host.style, { position: 'fixed', right: '0', bottom: '0', zIndex: '100', outline: 'none' });
     const shadow = host.attachShadow({ mode: 'open' });
-    const stops: Array<() => void> = [];
-    page = { host, shadow, focusBefore: focused, stops };
+    const opened: NonNullable<typeof page> = { host, shadow, focusBefore: focused };
+    page = opened;
     injectShadowStyles(shadow, hubCss, deps.nonce);
     document.body.append(host);
     entry.setCurrent(true);
-    stops.push(
-      watchPageArea(({ left, top }) => {
-        host.style.left = `${left}px`;
-        host.style.top = `${top}px`;
-      }),
-      watchHostTheme((next) => {
-        if (next === theme) return;
-        theme = next;
-        draw();
-      }),
-    );
+    opened.area = watchPageArea(({ left, top }) => {
+      host.style.left = `${left}px`;
+      host.style.top = `${top}px`;
+    }, close);
+    opened.stopTheme = watchHostTheme((next) => {
+      if (next === theme) return;
+      theme = next;
+      draw();
+    }, close);
+    if (!host.isConnected) {
+      // One of them failed and closed the page before it could be kept
+      opened.area.stop();
+      opened.stopTheme();
+      return;
+    }
     reload();
     shadow.querySelector('h1')?.focus({ preventScroll: true });
   }, close);
@@ -246,15 +276,14 @@ export function createCommandHub(deps: CommandHubDeps): {
   const toggle = () => (page ? close() : open());
 
   /**
-   * Keeps keys and the clipboard away from the canvas behind the page. n8n listens on document in both phases, so this
+   * Keeps keys and the clipboard away from n8n, whose canvas is behind the page. n8n listens on document in both phases, so this
    * stops them on window, before document. The browser's default action is not affected. Inside the page a copy of the
    * key is sent to where it was pressed: it is not composed, so it cannot leave the Shadow Root.
    */
   const shield = contained((e: Event) => {
     if (!page) return;
     const path = e.composedPath();
-    const inside = path.includes(page.host);
-    if (!inside && e.target !== document.body && !inHostCanvas(e.target)) return;
+    if (isForHost(e)) return;
     e.stopPropagation();
     if (e.type !== 'keydown' || !path.includes(page.shadow)) return;
     const { key, code, location, repeat, isComposing, ctrlKey, shiftKey, altKey, metaKey } = e as KeyboardEvent;
@@ -263,7 +292,12 @@ export function createCommandHub(deps: CommandHubDeps): {
     if (!isFree) e.preventDefault();
   }, close);
 
-  const entry = mountSidebarEntry({ nonce: deps.nonce, onClick: toggle, onHostNavigation: close });
+  const entry = mountSidebarEntry({
+    nonce: deps.nonce,
+    onClick: toggle,
+    onHostNavigation: close,
+    onCheck: () => page?.area?.update(),
+  });
   for (const type of KEY_EVENTS) window.addEventListener(type, shield, true);
 
   return {
@@ -273,6 +307,9 @@ export function createCommandHub(deps: CommandHubDeps): {
     sharedChanged: contained(() => {
       dropRunning();
       if (page && refreshing === 0) void load(false).catch(fail);
+    }, close),
+    forget: contained((workflowId) => {
+      if (typeof workflowId === 'string' && versions.delete(workflowId)) saveVersions(versions);
     }, close),
     destroy() {
       close();

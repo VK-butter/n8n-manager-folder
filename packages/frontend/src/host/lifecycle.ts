@@ -9,7 +9,7 @@ import {
   type WorkflowSummary,
 } from '@n8n-fm/shared';
 import { createCommandHub } from '../hub/command-hub.js';
-import { inHostControl, watchHostTheme } from '../hub/host-layout.js';
+import { watchHostTheme, wantsEscape } from '../hub/host-layout.js';
 import tokensCss from '../styles/tokens.css?inline';
 import { PortalRoot } from '../ui/PortalRoot.js';
 import type { PluginState } from '../ui/state.js';
@@ -463,7 +463,7 @@ export function startPlugin(): HostController {
     if (!document.body) return;
     portalHost = document.createElement('div');
     portalHost.setAttribute(PORTAL_HOST_ATTR, 'true');
-    fallback.registerCleanup(watchHostTheme((theme) => portalHost?.setAttribute('data-theme', theme)));
+    fallback.registerCleanup(watchHostTheme((theme) => portalHost?.setAttribute('data-theme', theme), () => {}));
     portalShadow = portalHost.attachShadow({ mode: 'open' });
     injectShadowStyles(portalShadow, tokensCss, nonce);
     document.body.appendChild(portalHost);
@@ -485,8 +485,8 @@ export function startPlugin(): HostController {
 
   const switchWorkflow = async (workflow: WorkflowSummary, on: boolean, versionId?: string) => {
     if (on && versionId) {
-      await n8nApi.activateVersion(workflow.id, versionId).catch((err: Error & { status?: number }) => {
-        if (err.status !== 404) throw err;
+      await n8nApi.activateVersion(workflow.id, versionId, workflow.checksum).catch((err: Error & { status?: number }) => {
+        if (err.status !== 404 || err.message !== 'Version not found') throw err;
         throw new Error(
           "The version that was running is no longer in n8n's history. Open the workflow to publish it."
         );
@@ -527,7 +527,7 @@ export function startPlugin(): HostController {
           setHubOpen(false);
           return;
         }
-        if (commandHub.isOpen() && !inHostControl(e.target)) {
+        if (commandHub.isOpen() && !wantsEscape(e)) {
           e.preventDefault();
           e.stopPropagation();
           commandHub.close();
@@ -535,7 +535,7 @@ export function startPlugin(): HostController {
         }
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'f') {
-        if (isEditableTarget(e.target)) return;
+        if (isEditableTarget(e.composedPath()[0] ?? null)) return;
         e.preventDefault();
         setHubOpen(!state.modalOpen);
       }
@@ -600,8 +600,9 @@ export function startPlugin(): HostController {
   hooks.workflow = hooks.workflow || {};
   for (const op of ['afterUpdate', 'published', 'unpublished'] as const) {
     hooks.workflow[op] = hooks.workflow[op] || [];
-    hooks.workflow[op]!.push(() => {
+    hooks.workflow[op]!.push((_store?: unknown, metadata?: unknown) => {
       try {
+        if (op === 'published') commandHub.forget((metadata as { workflowId?: unknown } | null | undefined)?.workflowId);
         if (state.modalOpen || commandHub.isOpen()) {
           void refreshData();
         } else {
