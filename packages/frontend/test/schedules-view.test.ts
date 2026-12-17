@@ -1,0 +1,442 @@
+// @vitest-environment happy-dom
+import { h, render } from 'preact';
+import { act } from 'preact/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ManagedFolder } from '@n8n-fm/shared';
+import type { ScheduleRule } from '../src/hub/schedule-rules.js';
+import { SchedulesView, type SchedulesViewProps } from '../src/hub/SchedulesView.js';
+import type { ScheduleJob } from '../src/hub/week.js';
+
+const BKK = 'Asia/Bangkok';
+const NOW = new Date('2026-12-17T05:00:00Z'); // Thursday 12:00 in Bangkok
+const EMPTY = 'No schedules yet. Add a Schedule Trigger to a workflow and it shows here.';
+
+const at = (label: string, cron: string): ScheduleRule => ({ repeat: 'weekly', label, cron });
+const monthly = (label: string, cron: string): ScheduleRule => ({ repeat: 'monthly', label, cron });
+const always: ScheduleRule = { repeat: 'always', label: 'Every 5 minutes' };
+const other: ScheduleRule = { repeat: 'other', label: 'Every 2 weeks, Fri at 17:00' };
+const broken: ScheduleRule = { repeat: 'unreadable', label: 'The time is set by an expression' };
+const thu9 = at('Thu at 09:00', '0 9 * * 4');
+const thu12 = at('Thu at 12:00', '0 12 * * 4');
+
+const job = (name: string, rules: ScheduleRule[], extra: Partial<ScheduleJob> = {}): ScheduleJob => ({
+  id: `id-${name}`,
+  name,
+  active: true,
+  folderId: null,
+  timeZone: BKK,
+  rules,
+  ...extra,
+});
+const folder = (id: string, name: string, parentId: string | null = null): ManagedFolder => ({
+  id,
+  name,
+  parentId,
+  sortOrder: 0,
+  createdAt: '',
+  updatedAt: '',
+});
+
+// The page lives in a Shadow Root in n8n, so the tests mount it in one.
+let root: ShadowRoot;
+let props: SchedulesViewProps;
+
+function show(change: Partial<SchedulesViewProps> = {}) {
+  props = { ...props, ...change };
+  act(() => render(h(SchedulesView, props), root));
+}
+
+const all = (selector: string) => [...root.querySelectorAll<HTMLElement>(selector)];
+const text = (el: Element | null | undefined) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+const page = () => text(root.querySelector('.ch-root'));
+const nameOf = (el: HTMLElement) => el.getAttribute('aria-label') ?? text(el);
+const ROLES: Record<string, string> = { button: 'button:not([role])', heading: 'h1, h2, h3' };
+const byRole = (role: string, name: string | RegExp = '') =>
+  all(ROLES[role] ?? `[role="${role}"]`).filter((el) =>
+    typeof name === 'string' ? nameOf(el).includes(name) : name.test(nameOf(el)),
+  );
+function one(role: string, name: string | RegExp = ''): HTMLElement {
+  const found = byRole(role, name);
+  if (found.length !== 1) throw new Error(`${found.length} elements with role ${role} and name ${name}`);
+  return found[0]!;
+}
+const cell = (name: string) => one('gridcell', name);
+const pickedHour = () => text(one('heading', /^\w+day \d\d:00/));
+const picked = () => all('[role="gridcell"][aria-selected="true"]').map(nameOf);
+const click = (el: HTMLElement) => act(() => el.click());
+const press = (el: Element, key: string) =>
+  act(() => void el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+const search = (value: string) =>
+  act(() => {
+    const input = root.querySelector<HTMLInputElement>('input[type="search"]')!;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const select = () => root.querySelector<HTMLSelectElement>('select[aria-label="Folder"]')!;
+const pickFolder = (label: string) =>
+  act(() => {
+    select().value = [...select().options].find((o) => o.text === label)!.value;
+    select().dispatchEvent(new Event('change', { bubbles: true }));
+  });
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<void>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+beforeEach(() => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  root = host.attachShadow({ mode: 'open' });
+  props = {
+    jobs: [],
+    folders: [],
+    timeZone: BKK,
+    theme: 'dark',
+    status: 'ready',
+    error: null,
+    onToggle: vi.fn(async () => {}),
+    onOpen: vi.fn(),
+    onRetry: vi.fn(),
+    onClose: vi.fn(),
+    now: () => NOW,
+  };
+});
+
+afterEach(() => {
+  act(() => render(null, root));
+  document.body.innerHTML = '';
+  vi.useRealTimers();
+});
+
+describe('SchedulesView: header', () => {
+  it('names the page and the zone, takes focus on the heading and closes', () => {
+    show({ theme: 'light', jobs: [job('A', [thu9])] });
+    const title = one('heading', 'Command Hub');
+    expect(title.tagName).toBe('H1');
+    expect(text(title)).toBe('Command Hub Schedules, times in Asia/Bangkok');
+    expect(title.getAttribute('tabindex')).toBe('-1');
+    expect(root.querySelector('.ch-root')!.getAttribute('data-theme')).toBe('light');
+    click(one('button', 'Close Command Hub'));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SchedulesView: week and picked hour', () => {
+  it('counts switched on workflows per hour', () => {
+    show({ jobs: [job('A', [thu9]), job('B', [thu9]), job('C', [thu9], { active: false })] });
+    expect(text(cell('Thursday 09:00'))).toBe('2');
+    expect(nameOf(cell('Thursday 09:00'))).toBe('Thursday 09:00, 2 workflows');
+    expect(text(cell('Thursday 10:00'))).toBe('');
+  });
+
+  it('opens on the current hour', () => {
+    show({ jobs: [job('A', [thu12])] });
+    expect(pickedHour()).toBe('Thursday 12:00 1 workflow');
+    expect(picked()).toEqual(['Thursday 12:00, 1 workflow, now']);
+  });
+
+  it('shows switched off workflows in the picked hour', () => {
+    show({ jobs: [job('A', [thu12]), job('B', [thu12]), job('C', [thu12], { active: false })] });
+    expect(pickedHour()).toContain('2 workflows, 1 switched off');
+    expect(one('switch', 'Run A').getAttribute('aria-checked')).toBe('true');
+    expect(one('switch', 'Run C').getAttribute('aria-checked')).toBe('false');
+    expect(page()).toContain('2 start together at 12:00');
+  });
+
+  it('counts around the clock workflows in the heading', () => {
+    show({ jobs: [job('A', [always, always]), job('B', [always], { active: false })] });
+    expect(pickedHour()).toBe('Thursday 12:00 Free, plus 1 around the clock');
+    expect(page()).toContain('Only the around the clock workflows below run in this hour.');
+  });
+
+  it('moves with the arrow keys, round the edges, and keeps focus in the grid', () => {
+    show({ jobs: [job('A', [thu9])] });
+    click(cell('Monday 00:00'));
+    press(cell('Monday 00:00'), 'ArrowLeft');
+    expect(picked()).toEqual(['Monday 23:00, free']);
+    press(cell('Monday 23:00'), 'ArrowUp');
+    expect(picked()).toEqual(['Sunday 23:00, free']);
+    expect(root.activeElement).toBe(cell('Sunday 23:00'));
+    click(one('button', 'Go to now, Thu 12:00'));
+    expect(pickedHour()).toContain('Thursday 12:00');
+  });
+
+  it('labels up to 4 runs and only names more than 4 in the accessible text', () => {
+    show({ jobs: [job('Four', [at('x', '*/15 12 * * 4')]), job('Six', [at('y', '*/10 12 * * 4')])] });
+    const rows = all('li');
+    const row = (name: string) => rows.find((li) => text(li).includes(name))!;
+    expect(text(row('Four'))).toContain('12:0012:1512:3012:45');
+    expect(text(row('Six'))).not.toMatch(/12:\d\d/);
+    expect(nameOf(one('img', 'Runs at'))).toBe('Runs at 12:00, 12:10, 12:20, 12:30, 12:40, 12:50');
+  });
+
+  it('opens a workflow from the picked hour and from a tab', () => {
+    show({ jobs: [job('Hourly', [thu12]), job('Constant', [always])] });
+    click(one('button', 'Open Hourly'));
+    click(one('button', 'Constant'));
+    expect(vi.mocked(props.onOpen).mock.calls).toEqual([['id-Hourly'], ['id-Constant']]);
+  });
+
+  it('moves to the right hour when the zone arrives after the first render', () => {
+    show({ jobs: [job('A', [thu12])], timeZone: 'UTC' });
+    expect(pickedHour()).toBe('Thursday 05:00 1 workflow');
+    show({ timeZone: BKK });
+    expect(pickedHour()).toBe('Thursday 12:00 1 workflow');
+  });
+
+  it('keeps the picked hour when new jobs arrive', () => {
+    show({ jobs: [job('A', [thu9])] });
+    click(cell('Thursday 09:00'));
+    show({ jobs: [job('A', [thu9]), job('B', [thu9])] });
+    expect(pickedHour()).toBe('Thursday 09:00 2 workflows');
+  });
+
+  it('follows the clock every minute and stops on unmount', () => {
+    vi.useFakeTimers();
+    let clock = new Date('2026-12-17T05:59:30Z');
+    const now = vi.fn(() => clock);
+    show({ jobs: [job('A', [thu12])], now });
+    expect(page()).toContain('Go to now, Thu 12:59');
+    clock = new Date('2026-12-17T06:00:30Z');
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(page()).toContain('Go to now, Thu 13:00');
+    expect(pickedHour()).toBe('Thursday 13:00 Free');
+    act(() => render(null, root));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('SchedulesView: tabs under the picked hour', () => {
+  it('lists monthly and other repeats under Monthly', () => {
+    show({
+      jobs: [
+        job('Close books', [monthly('Monthly, day 1 at 07:00', '0 7 1 * *')]),
+        job('Pay', [other]),
+        job('Leap', [monthly('Cron 0 0 29 2 *', '0 0 29 2 *')]),
+        job('Never', [monthly('Cron 0 0 30 2 *', '0 0 30 2 *')]),
+      ],
+    });
+    expect(text(one('tab', 'Monthly'))).toBe('Monthly 4');
+    click(one('tab', 'Monthly'));
+    const panel = text(one('tabpanel'));
+    expect(panel).toContain('Monthly, day 1 at 07:00');
+    expect(panel).toContain('Next run Fri 1 Jan, 07:00');
+    expect(panel).toContain('Next run Tue 29 Feb 2028, 00:00');
+    expect(panel).toContain('No upcoming run');
+    expect(panel).toMatch(/Other repeats.*Pay.*Every 2 weeks, Fri at 17:00/);
+    expect(one('heading', 'Other repeats')).toBeTruthy();
+  });
+
+  it('adds the year only when the next run is more than 11 months away', () => {
+    show({
+      jobs: [
+        job('Nov', [monthly('a', '0 8 10 11 *')]),
+        job('Dec', [monthly('b', '0 8 1 12 *')]),
+      ],
+    });
+    click(one('tab', 'Monthly'));
+    expect(page()).toContain('Next run Wed 10 Nov, 08:00');
+    expect(page()).toContain('Next run Wed 1 Dec 2027, 08:00');
+  });
+
+  it('ends the label with the zone when it is not the shown one', () => {
+    show({
+      jobs: [
+        job('Tokyo', [monthly('Monthly, day 1 at 07:00', '0 7 1 * *')], { timeZone: 'Asia/Tokyo' }),
+        job('Lost', [thu9], { timeZone: 'Mars/Base' }),
+      ],
+    });
+    click(one('tab', 'Monthly'));
+    expect(page()).toContain('Monthly, day 1 at 07:00 (Asia/Tokyo)');
+    expect(page()).toContain('Next run Fri 1 Jan, 05:00'); // the shown zone
+    click(one('tab', 'Needs a look'));
+    expect(text(one('tabpanel'))).toMatch(/Cannot use time zone: Mars\/Base$/); // not named twice
+  });
+
+  it('always shows the first two tabs, with a text when they are empty', () => {
+    show({ jobs: [job('A', [thu9])] });
+    expect(byRole('tab').map(text)).toEqual(['Around the clock 0', 'Monthly 0']);
+    expect(text(one('tabpanel'))).toBe('No workflow runs around the clock.');
+    click(one('tab', 'Monthly'));
+    expect(text(one('tabpanel'))).toBe('No monthly schedules.');
+  });
+
+  it('shows Needs a look only when there is something', () => {
+    show({ jobs: [job('A', [always]), job('B', [broken])] });
+    click(one('tab', 'Needs a look'));
+    expect(text(one('tab', 'Needs a look'))).toBe('Needs a look 1');
+    expect(text(one('tabpanel'))).toContain('The time is set by an expression');
+    show({ jobs: [job('A', [always])] });
+    expect(byRole('tab', 'Needs a look')).toEqual([]);
+    expect(one('tab', 'Around the clock').getAttribute('aria-selected')).toBe('true');
+    show({ jobs: [job('A', [always]), job('B', [broken])] }); // it does not jump back
+    expect(one('tab', 'Around the clock').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('moves between tabs with the left and right arrow keys', () => {
+    show({ jobs: [job('A', [always]), job('B', [broken])] });
+    const chosen = () => byRole('tab').filter((t) => t.getAttribute('aria-selected') === 'true');
+    press(one('tab', 'Around the clock'), 'ArrowRight');
+    expect(chosen()).toEqual([one('tab', 'Monthly')]);
+    expect(root.activeElement).toBe(one('tab', 'Monthly'));
+    press(one('tab', 'Monthly'), 'ArrowLeft');
+    press(one('tab', 'Around the clock'), 'ArrowLeft');
+    expect(chosen()).toEqual([one('tab', 'Needs a look')]);
+    expect(root.activeElement).toBe(one('tab', 'Needs a look'));
+    expect(byRole('tab').map((t) => t.tabIndex)).toEqual([-1, -1, 0]);
+    const panel = one('tabpanel');
+    expect(panel.getAttribute('aria-labelledby')).toBe(one('tab', 'Needs a look').id);
+    expect(one('tab', 'Needs a look').getAttribute('aria-controls')).toBe(panel.id);
+  });
+});
+
+describe('SchedulesView: filters', () => {
+  const folders = [folder('ops', 'Ops'), folder('day', 'Daily', 'ops'), folder('unassigned', 'Tricky')];
+
+  it('filters by folder, including Unassigned, and by name', () => {
+    show({
+      folders,
+      jobs: [
+        job('Root', [thu12], { folderId: 'ops' }),
+        job('Nested', [thu12], { folderId: 'day' }),
+        job('Trap', [thu12], { folderId: 'unassigned' }),
+        job('รายงานยอดขาย', [thu12]),
+        job('Loose', [thu9, broken]),
+      ],
+    });
+    const switches = () => byRole('switch').map(nameOf);
+    expect([...select().options].map((o) => o.text)).toEqual(['All folders', 'Ops', 'Ops / Daily', 'Tricky', 'Unassigned']);
+    pickFolder('Ops'); // like the Folder Modal, without its subfolders
+    expect(switches()).toEqual(['Run Root']);
+    expect(text(cell('Thursday 12:00'))).toBe('1');
+    expect(byRole('tab', 'Needs a look')).toEqual([]);
+    pickFolder('Unassigned');
+    expect(switches()).toEqual(['Run รายงานยอดขาย']);
+    expect(text(one('tab', 'Needs a look'))).toBe('Needs a look 1');
+    search(' ยอดขาย ');
+    expect(text(cell('Thursday 09:00'))).toBe('');
+    expect(switches()).toEqual(['Run รายงานยอดขาย']);
+    pickFolder('All folders');
+    search('LOOSE');
+    expect(pickedHour()).toBe('Thursday 09:00 1 workflow'); // moved to its next run
+    search('nothing like this');
+    expect(page()).toContain('No schedule matches. Try another name or choose all folders.');
+    expect(byRole('grid')).toEqual([]);
+  });
+
+  it('shows all folders again when the picked folder is deleted', () => {
+    show({ folders, jobs: [job('A', [thu12], { folderId: 'ops' }), job('B', [thu12])] });
+    pickFolder('Ops');
+    show({ folders: [], jobs: [job('A', [thu12]), job('B', [thu12])] });
+    expect(select().value).toBe('');
+    expect(byRole('switch').length).toBe(2);
+  });
+});
+
+describe('SchedulesView: switching', () => {
+  it('puts the switch back and shows the reason when switching fails', async () => {
+    const answer = deferred();
+    const onToggle = vi.fn(() => answer.promise);
+    show({ jobs: [job('Report', [thu12])], onToggle });
+    const toggle = one('switch', 'Run Report');
+    toggle.focus();
+    click(toggle);
+    expect(onToggle).toHaveBeenCalledWith('id-Report');
+    expect(toggle.getAttribute('aria-disabled')).toBe('true');
+    expect(toggle.hasAttribute('disabled')).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('true'); // not ahead of the answer
+    click(toggle);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    await act(async () => answer.reject(new Error('You may not change this workflow.')));
+    expect(text(one('alert'))).toContain('Report');
+    expect(text(one('alert'))).toContain('You may not change this workflow.');
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(toggle.hasAttribute('aria-disabled')).toBe(false);
+    expect(root.activeElement).toBe(toggle);
+  });
+
+  it('clears the message on the next switch and then follows the jobs', async () => {
+    const onToggle = vi.fn<(id: string) => Promise<void>>().mockRejectedValueOnce(new Error('No.')).mockResolvedValue();
+    show({ jobs: [job('A', [always])], onToggle });
+    await act(async () => one('switch', 'Run A').click());
+    expect(one('tabpanel').contains(one('alert'))).toBe(true);
+    await act(async () => one('switch', 'Run A').click());
+    expect(byRole('alert')).toEqual([]);
+    show({ jobs: [job('A', [always], { active: false })] });
+    expect(one('switch', 'Run A').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('keeps two quick switches apart and shows both reasons', async () => {
+    const answers: Record<string, ReturnType<typeof deferred>> = { 'id-A': deferred(), 'id-B': deferred() };
+    show({ jobs: [job('A', [thu12]), job('B', [thu12])], onToggle: (id) => answers[id]!.promise });
+    click(one('switch', 'Run A'));
+    click(one('switch', 'Run B'));
+    await act(async () => answers['id-A']!.reject(new Error('First reason.')));
+    expect(one('switch', 'Run A').hasAttribute('aria-disabled')).toBe(false);
+    expect(one('switch', 'Run B').getAttribute('aria-disabled')).toBe('true');
+    await act(async () => answers['id-B']!.reject(new Error('Second reason.')));
+    expect(text(one('alert'))).toMatch(/First reason\..*Second reason\./);
+  });
+
+  it('keeps focus on the same switch when the list comes back in another order', () => {
+    const a = job('A', [always]);
+    const b = job('B', [always, always]);
+    show({ jobs: [a, b] });
+    const toggle = one('switch', 'Run A');
+    toggle.focus();
+    show({ jobs: [{ ...b }, { ...a, active: false }] });
+    expect(root.activeElement).toBe(one('switch', 'Run A'));
+    expect(byRole('switch').map(nameOf)).toEqual(['Run A', 'Run B', 'Run B']);
+  });
+});
+
+describe('SchedulesView: status', () => {
+  it('explains an empty instance', () => {
+    show();
+    expect(page()).toContain(EMPTY);
+    expect(byRole('grid')).toEqual([]);
+  });
+
+  it('shows a loading text and no grid before the first load', () => {
+    show({ status: 'loading' });
+    expect(text(one('status'))).toBe('Loading schedules...');
+    expect(page()).not.toContain(EMPTY);
+    expect(byRole('grid')).toEqual([]);
+    expect(one('button', 'Close Command Hub')).toBeTruthy();
+  });
+
+  it('offers Try again after a failed load', () => {
+    show({ status: 'error', error: 'n8n did not answer.' });
+    expect(text(one('alert'))).toContain('n8n did not answer.');
+    expect(byRole('grid')).toEqual([]);
+    expect(page()).not.toContain(EMPTY);
+    click(one('button', 'Try again'));
+    expect(props.onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the page during later loads and when a later load fails', () => {
+    show({ jobs: [job('A', [thu9])] });
+    const nine = cell('Thursday 09:00');
+    click(nine);
+    nine.focus();
+    show({ status: 'loading' });
+    expect(pickedHour()).toContain('Thursday 09:00');
+    expect(root.activeElement).toBe(nine);
+    show({ status: 'error', error: 'Connection lost.' });
+    expect(root.activeElement).toBe(nine);
+    expect(pickedHour()).toContain('Thursday 09:00');
+    const message = one('alert');
+    expect(text(message)).toContain('Connection lost.');
+    expect(message.compareDocumentPosition(one('grid')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    one('button', 'Try again').focus();
+    click(one('button', 'Try again'));
+    show({ status: 'loading', error: null });
+    expect(byRole('alert')).toEqual([]);
+    expect(root.activeElement).toBe(one('heading', 'Command Hub')); // focus does not fall to the n8n page
+  });
+});
