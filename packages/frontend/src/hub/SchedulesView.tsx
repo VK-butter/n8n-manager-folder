@@ -4,8 +4,8 @@ import type { ManagedFolder } from '@n8n-fm/shared';
 import { Search, X } from '../ui/Icons.js';
 import { buildFolderPathLabel } from '../ui/state.js';
 import { byName, HourDetail, Switch, type FolderLook } from './HourDetail.js';
-import { placeWeek, zonedNow, type ListedJob, type ScheduleJob } from './week.js';
-import { DAYS, pad, WeekGrid, type Cell } from './WeekGrid.js';
+import { nextRun, placeWeek, zonedNow, type ListedJob, type ScheduleJob } from './week.js';
+import { DAYS, hasModifier, pad, WeekGrid, type Cell } from './WeekGrid.js';
 
 export interface SchedulesViewProps {
   jobs: ScheduleJob[];
@@ -22,20 +22,20 @@ export interface SchedulesViewProps {
 }
 
 type Tab = 'always' | 'monthly' | 'unreadable';
-type Failure = { place: 'hour' | 'tabs'; text: string };
+type Failure = { id: string; place: 'hour' | 'tabs'; text: string };
 
 const MINUTE = 60_000;
-const NO_FOLDER: FolderLook = { name: 'Unassigned', dot: '' };
+const NO_FOLDER: FolderLook = { name: 'Unassigned', path: 'Unassigned', dot: '' };
 const ALL = '';
 const UNASSIGNED = 'unassigned';
 const folderValue = (id: string) => `folder:${id}`; // the prefix keeps ids apart from the two values above
 
-/** First busy hour from now on, wrapping round the week. */
-function nextBusy(counts: number[][], now: Cell): Cell | null {
+/** First hour from now on that passes the test, wrapping round the week. */
+function nextHour(now: Cell, test: (cell: Cell) => boolean): Cell | null {
   for (let i = 0; i < 168; i += 1) {
     const slot = (now.day * 24 + now.hour + i) % 168;
     const cell = { day: Math.floor(slot / 24), hour: slot % 24 };
-    if (counts[cell.day]![cell.hour]! > 0) return cell;
+    if (test(cell)) return cell;
   }
   return null;
 }
@@ -67,7 +67,8 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
   folder: string;
 } & Pick<SchedulesViewProps, 'jobs' | 'folders' | 'timeZone' | 'theme' | 'onToggle' | 'onOpen'>) {
   const [clock, setClock] = useState(now);
-  const [picked, setPicked] = useState<Cell | null>(null); // null follows the current hour
+  const [picked, setPicked] = useState<Cell | null>(null); // by the user; null follows the current hour
+  const [jumped, setJumped] = useState<Cell | null>(null); // by a filter; goes away with it
   const [tab, setTab] = useState<Tab>('always');
   const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
   const [failures, setFailures] = useState<Failure[]>([]);
@@ -83,9 +84,15 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
   const week = useMemo(() => placeWeek(jobs, clock, timeZone), [jobs, timeZone, hourStart]);
 
   const folderOf = useMemo(() => {
-    const looks = new Map<string | null, FolderLook>(folders.map((f, i) => [f.id, { name: f.name, dot: `ch-f${(i % 6) + 1}` }]));
+    const looks = new Map<string | null, FolderLook>(folders.map((f, i) => [f.id, { name: f.name, path: buildFolderPathLabel(f.id, folders), dot: `ch-f${(i % 6) + 1}` }]));
     return (job: ScheduleJob) => looks.get(job.folderId) ?? NO_FOLDER;
   }, [folders]);
+
+  const titleOf = useMemo(() => {
+    const uses = new Map<string, number>();
+    for (const job of jobs) uses.set(job.name, (uses.get(job.name) ?? 0) + 1);
+    return (job: ScheduleJob) => (uses.get(job.name)! > 1 ? `${job.name} (${folderOf(job).path})` : job.name);
+  }, [jobs, folderOf]);
 
   const shown = useMemo(() => {
     const inFolder = (job: ScheduleJob) =>
@@ -105,15 +112,20 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
   }, [week, folderOf, search, folder]);
   const { cells, counts } = shown;
 
-  const selected = picked ?? here;
+  const own = picked ?? here;
+  const selected = jumped ?? own;
+  const pick = (cell: Cell | null) => {
+    setPicked(cell);
+    setJumped(null);
+  };
   const max = Math.max(...counts.flat());
 
-  // Filtering to something that does not run in the open hour moves to its next run.
+  // Filtering to something that does not run in the user's hour shows its next run, or else its next switched off hour.
   useEffect(() => {
-    if (!filtered || cells[selected.day]![selected.hour]!.length) return;
-    const next = nextBusy(counts, here);
-    if (next) setPicked(next);
-  }, [search, folder]);
+    const listed = (c: Cell) => cells[c.day]![c.hour]!.length > 0;
+    if (!filtered || listed(own)) setJumped(null);
+    else setJumped(nextHour(here, (c) => counts[c.day]![c.hour]! > 0) ?? nextHour(here, listed));
+  }, [search, folder, timeZone]);
 
   if (tab === 'unreadable' && shown.unreadable.length === 0) setTab('always');
 
@@ -129,16 +141,16 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
       await onToggle(job.id);
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      setFailures((all) => [...all, { place, text: `Could not switch ${job.active ? 'off' : 'on'} ${job.name}. ${reason}` }]);
+      setFailures((all) => [...all, { id: job.id, place, text: `Could not switch ${job.active ? 'off' : 'on'} ${titleOf(job)}. ${reason}` }]);
     }
     setSaving((ids) => new Set([...ids].filter((id) => id !== job.id)));
   };
   const failuresIn = (place: Failure['place']) => {
-    const own = failures.filter((f) => f.place === place);
-    return own.length > 0 && (
+    const failed = failures.filter((f) => f.place === place);
+    return failed.length > 0 && (
       <div class="ch-alert" role="alert">
-        {own.map((f) => (
-          <p key={f.text}>{f.text}</p>
+        {failed.map((f) => (
+          <p key={f.id}>{f.text}</p>
         ))}
       </div>
     );
@@ -152,7 +164,7 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
 
   const onTabKey = (e: KeyboardEvent) => {
     const delta = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-    if (!delta) return;
+    if (!delta || hasModifier(e)) return;
     e.preventDefault();
     const next = (tabs.findIndex((t) => t.id === tab) + delta + tabs.length) % tabs.length;
     setTab(tabs[next]!.id);
@@ -161,17 +173,17 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
 
   const list = (entries: ListedJob[], withNext = false) => (
     <ul class="ch-list">
-      {entries.map(({ job, label, next }, i) => (
+      {entries.map(({ job, label, next, cron }, i) => (
         // One workflow can have several entries. They are next to each other, so count from its first.
         <li key={`${job.id} ${i - entries.findIndex((e) => e.job === job)}`} class={job.active ? '' : 'is-off'}>
-          <i class={`ch-dot ${folderOf(job).dot}`} title={folderOf(job).name} />
-          <button type="button" class="ch-link" title={job.name} onClick={() => onOpen(job.id)}>{job.name}</button>
+          <i class={`ch-dot ${folderOf(job).dot}`} role="img" aria-label={`Folder: ${folderOf(job).path}`} title={folderOf(job).path} />
+          <button type="button" class="ch-link" aria-label={titleOf(job)} title={job.name} onClick={() => onOpen(job.id)}>{job.name}</button>
           <small>
             {label}
             {job.timeZone !== timeZone && !label.endsWith(job.timeZone) && ` (${job.timeZone})`}
-            {withNext && <span>{nextRunText(next, clock, timeZone)}</span>}
+            {withNext && <span>{nextRunText(next && cron && next <= clock ? nextRun(cron, job.timeZone, clock) : next, clock, timeZone)}</span>}
           </small>
-          <Switch job={job} saving={saving.has(job.id)} onClick={() => toggle(job, 'tabs')} />
+          <Switch job={job} title={titleOf(job)} saving={saving.has(job.id)} onClick={() => toggle(job, 'tabs')} />
         </li>
       ))}
     </ul>
@@ -180,7 +192,7 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
   return (
     <>
       <div class="ch-bar">
-        <button type="button" class="ch-btn" onClick={() => setPicked(null)}>
+        <button type="button" class="ch-btn" onClick={() => pick(null)}>
           Go to now, {DAYS[here.day]!.slice(0, 3)} {pad(here.hour)}:{pad(here.minute)}
         </button>
         {max > 0 && (
@@ -193,16 +205,16 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
           </div>
         )}
       </div>
-      <WeekGrid counts={counts} max={max} now={here} selected={selected} onSelect={setPicked} theme={theme} />
+      <WeekGrid counts={counts} max={max} now={here} selected={selected} onSelect={pick} theme={theme} />
       <HourDetail
         cell={selected}
         now={here}
         week={week}
-        jobs={cells[selected.day]![selected.hour]!}
-        counts={counts}
+        day={cells[selected.day]!}
         filtered={filtered}
-        alwaysOn={new Set(shown.always.filter((e) => e.job.active).map((e) => e.job.id)).size}
+        alwaysOn={new Set(shown.always.map((e) => e.job).filter((job) => job.active && !cells[selected.day]![selected.hour]!.includes(job))).size}
         folderOf={folderOf}
+        titleOf={titleOf}
         saving={saving}
         onToggle={(job) => toggle(job, 'hour')}
         onOpen={onOpen}
@@ -290,7 +302,7 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
           </select>
           <label class="ch-search">
             <Search size={15} aria-hidden="true" />
-            <input type="search" placeholder="Search" aria-label="Search this tab" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
+            <input type="search" placeholder="Search" aria-label="Search workflows" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
           </label>
         </div>
         <button type="button" class="ch-btn ch-close" aria-label="Close Command Hub" title="Close" onClick={props.onClose}>

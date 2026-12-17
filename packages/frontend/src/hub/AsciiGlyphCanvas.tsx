@@ -25,8 +25,8 @@ export function AsciiGlyphCanvas({ theme }: { theme: 'dark' | 'light' }) {
     let dpr = 1;
 
     const computed = getComputedStyle(canvas);
-    const baseRgb = computed.getPropertyValue('--ascii-base-rgb').trim();
-    const accentRgb = computed.getPropertyValue('--ascii-accent-rgb').trim();
+    const baseRgb = computed.getPropertyValue('--ascii-base-rgb').trim() || (theme === 'dark' ? '148, 163, 184' : '71, 85, 105');
+    const accentRgb = computed.getPropertyValue('--ascii-accent-rgb').trim() || '255, 109, 90';
 
     const draw = (now: number) => {
       while (impulses.length > 0 && now - impulses[0]!.t > TRAIL_DECAY_MS * 2.2) impulses.shift();
@@ -83,8 +83,6 @@ export function AsciiGlyphCanvas({ theme }: { theme: 'dark' | 'light' }) {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
       if (reducedMotion) draw(0); // resizing clears the canvas, and no later frame would fill it
     };
     resize();

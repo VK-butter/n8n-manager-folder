@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ManagedFolder } from '@n8n-fm/shared';
 import type { ScheduleRule } from '../src/hub/schedule-rules.js';
 import { SchedulesView, type SchedulesViewProps } from '../src/hub/SchedulesView.js';
-import type { ScheduleJob } from '../src/hub/week.js';
+import { placeWeek, type ScheduleJob } from '../src/hub/week.js';
+
+vi.mock('../src/hub/week.js', async (load) => {
+  const real = await load<typeof import('../src/hub/week.js')>();
+  return { ...real, placeWeek: vi.fn(real.placeWeek) };
+});
 
 const BKK = 'Asia/Bangkok';
 const NOW = new Date('2026-12-17T05:00:00Z'); // Thursday 12:00 in Bangkok
@@ -64,8 +69,11 @@ const cell = (name: string) => one('gridcell', name);
 const pickedHour = () => text(one('heading', /^\w+day \d\d:00/));
 const picked = () => all('[role="gridcell"][aria-selected="true"]').map(nameOf);
 const click = (el: HTMLElement) => act(() => el.click());
-const press = (el: Element, key: string) =>
-  act(() => void el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+function press(el: Element, key: string, held: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...held });
+  act(() => void el.dispatchEvent(event));
+  return event;
+}
 const search = (value: string) =>
   act(() => {
     const input = root.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -166,6 +174,42 @@ describe('SchedulesView: week and picked hour', () => {
     expect(pickedHour()).toContain('Thursday 12:00');
   });
 
+  it('counts as more around the clock only what the hour does not list already', () => {
+    show({ jobs: [job('Both', [thu12, always]), job('Only', [always])] });
+    expect(pickedHour()).toBe('Thursday 12:00 1 workflow, plus 1 around the clock');
+    show({ jobs: [job('Both', [thu12, always])] });
+    expect(pickedHour()).toBe('Thursday 12:00 1 workflow');
+  });
+
+  it('does not deny switched off runs later that day', () => {
+    show({ jobs: [job('A', [at('x', '0 17 * * 4')], { active: false })] });
+    expect(page()).toContain('Later that day there are only switched off workflows, first in the 17:00 hour.');
+    expect(page()).not.toContain('has nothing else');
+    show({ jobs: [job('A', [at('x', '0 17 * * 4')], { active: false }), job('B', [at('y', '0 20 * * 4')])] });
+    expect(page()).toContain('The next run that day is in the 20:00 hour.');
+  });
+
+  it('leaves arrow keys with Alt, Ctrl or Meta to the browser', () => {
+    show({ jobs: [job('A', [thu12])] });
+    for (const held of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      expect(press(cell('Thursday 12:00'), 'ArrowLeft', held).defaultPrevented).toBe(false);
+      expect(press(one('tab', 'Around the clock'), 'ArrowRight', held).defaultPrevented).toBe(false);
+    }
+    expect(pickedHour()).toContain('Thursday 12:00');
+    expect(one('tab', 'Around the clock').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('places the week again when it rolls over', () => {
+    vi.useFakeTimers();
+    let clock = new Date('2026-12-20T16:59:30Z'); // Sunday 23:59 in Bangkok
+    show({ jobs: [job('A', [monthly('x', '0 9 21 12 *')])], now: () => clock });
+    expect(text(cell('Monday 09:00'))).toBe('');
+    clock = new Date('2026-12-20T17:00:30Z');
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(text(cell('Monday 09:00'))).toBe('1');
+    expect(pickedHour()).toContain('Monday 00:00');
+  });
+
   it('labels up to 4 runs and only names more than 4 in the accessible text', () => {
     show({ jobs: [job('Four', [at('x', '*/15 12 * * 4')]), job('Six', [at('y', '*/10 12 * * 4')])] });
     const rows = all('li');
@@ -242,6 +286,33 @@ describe('SchedulesView: tabs under the picked hour', () => {
     click(one('tab', 'Monthly'));
     expect(page()).toContain('Next run Wed 10 Nov, 08:00');
     expect(page()).toContain('Next run Wed 1 Dec 2027, 08:00');
+  });
+
+  it('moves on to the following run once a run has passed, without placing the week again', () => {
+    vi.useFakeTimers();
+    let clock = NOW;
+    show({ jobs: [job('A', [monthly('x', '30 12 17 * *')])], now: () => clock });
+    click(one('tab', 'Monthly'));
+    expect(page()).toContain('Next run Thu 17 Dec, 12:30');
+    vi.mocked(placeWeek).mockClear();
+    clock = new Date('2026-12-17T05:30:00Z');
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(page()).toContain('Next run Sun 17 Jan, 12:30');
+    expect(placeWeek).not.toHaveBeenCalled();
+  });
+
+  it('tells workflows with the same name apart by their folder', () => {
+    show({
+      folders: [folder('ops', 'Ops'), folder('day', 'Daily', 'ops')],
+      jobs: [
+        job('Sync', [always], { id: '1', folderId: 'day' }),
+        job('Sync', [always], { id: '2' }),
+        job('Other', [always], { folderId: 'ops' }),
+      ],
+    });
+    expect(byRole('switch').map(nameOf)).toEqual(['Run Other', 'Run Sync (Ops / Daily)', 'Run Sync (Unassigned)']);
+    expect(byRole('img').map(nameOf)).toEqual(['Folder: Ops', 'Folder: Ops / Daily', 'Folder: Unassigned']);
+    expect(one('button', 'Sync (Unassigned)')).toBeTruthy();
   });
 
   it('ends the label with the zone when it is not the shown one', () => {
@@ -329,6 +400,64 @@ describe('SchedulesView: filters', () => {
     expect(byRole('grid')).toEqual([]);
   });
 
+  it('finds a switched off workflow', () => {
+    show({ jobs: [job('Report', [at('x', '0 9 * * 1')], { active: false }), job('A', [thu12])] });
+    search('report');
+    expect(pickedHour()).toBe('Monday 09:00 Free, 1 switched off');
+    expect(one('switch', 'Run Report').getAttribute('aria-checked')).toBe('false');
+    expect(text(cell('Monday 09:00'))).toBe('');
+  });
+
+  it('prefers the next hour with a switched on match', () => {
+    show({
+      jobs: [job('Report off', [at('x', '0 15 * * 4')], { active: false }), job('Report on', [at('y', '0 9 * * 2')])],
+    });
+    search('report');
+    expect(pickedHour()).toContain('Tuesday 09:00');
+  });
+
+  it('returns to the hour from before the filter', () => {
+    vi.useFakeTimers();
+    let clock = NOW;
+    show({ jobs: [job('Report', [at('x', '0 9 * * 1')]), job('A', [thu12])], now: () => clock });
+    search('report');
+    expect(pickedHour()).toContain('Monday 09:00');
+    search('');
+    expect(pickedHour()).toContain('Thursday 12:00');
+    clock = new Date('2026-12-17T06:00:00Z');
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(pickedHour()).toContain('Thursday 13:00'); // still follows the clock
+    click(cell('Friday 20:00'));
+    search('report');
+    expect(pickedHour()).toContain('Monday 09:00');
+    search('');
+    expect(pickedHour()).toContain('Friday 20:00');
+  });
+
+  it('keeps an hour picked while a filter is on', () => {
+    show({ jobs: [job('Report', [at('x', '0 9 * * 1')])] });
+    search('report');
+    click(cell('Wednesday 03:00'));
+    expect(pickedHour()).toContain('Wednesday 03:00');
+    search('');
+    expect(pickedHour()).toContain('Wednesday 03:00');
+  });
+
+  it('does not place the week again', () => {
+    show({ folders, jobs: [job('A', [thu9]), job('B', [thu12], { folderId: 'ops' })] });
+    vi.mocked(placeWeek).mockClear();
+    search('a');
+    pickFolder('Ops');
+    expect(placeWeek).not.toHaveBeenCalled();
+  });
+
+  it('says what the search field does', () => {
+    show();
+    const input = root.querySelector('input[type="search"]')!;
+    expect(input.getAttribute('aria-label')).toBe('Search workflows');
+    expect(input.getAttribute('placeholder')).toBe('Search');
+  });
+
   it('shows all folders again when the picked folder is deleted', () => {
     show({ folders, jobs: [job('A', [thu12], { folderId: 'ops' }), job('B', [thu12])] });
     pickFolder('Ops');
@@ -381,6 +510,17 @@ describe('SchedulesView: switching', () => {
     expect(one('switch', 'Run B').getAttribute('aria-disabled')).toBe('true');
     await act(async () => answers['id-B']!.reject(new Error('Second reason.')));
     expect(text(one('alert'))).toMatch(/First reason\..*Second reason\./);
+  });
+
+  it('names the folder in the messages when two workflows share a name', async () => {
+    show({
+      folders: [folder('ops', 'Ops')],
+      jobs: [job('Sync', [thu12], { id: '1', folderId: 'ops' }), job('Sync', [thu12], { id: '2' })],
+      onToggle: () => Promise.reject(new Error('No.')),
+    });
+    await act(async () => byRole('switch').forEach((el) => el.click()));
+    const messages = [...one('alert').children].map(text);
+    expect(messages).toEqual(['Could not switch off Sync (Ops). No.', 'Could not switch off Sync (Unassigned). No.']);
   });
 
   it('keeps focus on the same switch when the list comes back in another order', () => {

@@ -1,5 +1,5 @@
 /* Neutral greys, one coral. Coral means: how busy, what runs, where you are. Folder dots are the only other hue.
-   Loaded into the page's own Shadow Root, so every rule starts at .ch-root or a ch- class. */
+   Loaded into the page's own Shadow Root. Every selector starts with a ch- class. */
 .ch-root {
   color-scheme: dark;
   --bg: #17181c;
@@ -113,7 +113,7 @@
 .ch-week .is-pointed { color: var(--ink); }
 .ch-hours .is-now, .ch-days .is-now { color: var(--ink); font-weight: 600; }
 .ch-field { position: relative; display: grid; grid-auto-rows: 38px; gap: 3px; }
-.ch-ascii { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+.ch-ascii { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
 .ch-root .ch-cell {
   position: relative;
   min-width: 0;
@@ -175,8 +175,8 @@
 .ch-run:empty { background: none; } /* dots without labels sit close together */
 .ch-run::before { content: ''; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); }
 .ch-nowline { position: absolute; inset: 0 auto -1px; width: 1px; background: var(--ink-2); }
-.is-off :is(strong, .ch-run), .ch-root .is-off .ch-link { color: var(--ink-2); font-weight: 400; }
-.is-off .ch-run::before { background: none; box-shadow: inset 0 0 0 2px var(--line-2); }
+.ch-root .is-off :is(strong, .ch-run, .ch-link) { color: var(--ink-2); font-weight: 400; }
+.ch-root .is-off .ch-run::before { background: none; box-shadow: inset 0 0 0 2px var(--line-2); }
 .ch-root .ch-empty { padding: 22px 0; color: var(--ink-2); }
 .ch-root .ch-none { padding-top: 48px; }
 

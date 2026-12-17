@@ -2,13 +2,13 @@ import type { ComponentChildren } from 'preact';
 import { minutesInHour, type PlacedWeek, type ScheduleJob } from './week.js';
 import { DAYS, pad, plural, type Cell } from './WeekGrid.js';
 
-export type FolderLook = { name: string; dot: string };
+export type FolderLook = { name: string; path: string; dot: string };
 
 /** n8n can return the list in another order after a switch. A fixed order keeps rows and focus in place. */
 export const byName = (a: ScheduleJob, b: ScheduleJob) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 
 /** Shows the state it is given, and ignores clicks while a change is being saved. */
-export function Switch({ job, saving, onClick }: { job: ScheduleJob; saving: boolean; onClick: () => void }) {
+export function Switch({ job, title, saving, onClick }: { job: ScheduleJob; title: string; saving: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -16,7 +16,7 @@ export function Switch({ job, saving, onClick }: { job: ScheduleJob; saving: boo
       role="switch"
       aria-checked={job.active}
       aria-disabled={saving ? 'true' : undefined}
-      aria-label={`Run ${job.name}`}
+      aria-label={`Run ${title}`}
       onClick={saving ? undefined : onClick}
     >
       <span />
@@ -24,21 +24,21 @@ export function Switch({ job, saving, onClick }: { job: ScheduleJob; saving: boo
   );
 }
 
-export function HourDetail({ cell, now, week, jobs, counts, filtered, alwaysOn, folderOf, saving, onToggle, onOpen, children }: {
+export function HourDetail({ cell, now, week, day, filtered, alwaysOn, folderOf, titleOf, saving, onToggle, onOpen, children }: {
   cell: Cell;
   now: Cell & { minute: number };
   week: PlacedWeek;
-  jobs: ScheduleJob[]; // the workflows of this hour, after filtering
-  counts: number[][];
+  day: ScheduleJob[][]; // the workflows of each hour of this day, after filtering
   filtered: boolean;
-  alwaysOn: number;
+  alwaysOn: number; // how many more run around the clock
   folderOf: (job: ScheduleJob) => FolderLook;
+  titleOf: (job: ScheduleJob) => string; // the name, with the folder when names repeat
   saving: ReadonlySet<string>;
   onToggle: (job: ScheduleJob) => void;
   onOpen: (id: string) => void;
   children: ComponentChildren; // messages about the switches here
 }) {
-  const rows = jobs
+  const rows = day[cell.hour]!
     .map((job) => ({ job, minutes: minutesInHour(job, week, cell.day, cell.hour) }))
     .sort((a, b) => (a.minutes[0] ?? 0) - (b.minutes[0] ?? 0) || byName(a.job, b.job));
   const on = rows.filter((r) => r.job.active);
@@ -48,7 +48,14 @@ export function HourDetail({ cell, now, week, jobs, counts, filtered, alwaysOn, 
   const [clashMinute, clashCount] = [...perMinute].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
 
   const isNow = cell.day === now.day && cell.hour === now.hour;
-  const later = counts[cell.day]!.findIndex((c, h) => h > cell.hour && c > 0);
+  const laterOn = day.findIndex((jobs, h) => h > cell.hour && jobs.some((job) => job.active));
+  const laterOff = day.findIndex((jobs, h) => h > cell.hour && jobs.length > 0);
+  const rest =
+    laterOn !== -1
+      ? `The next run that day is in the ${pad(laterOn)}:00 hour.`
+      : laterOff !== -1
+        ? `Later that day there are only switched off workflows, first in the ${pad(laterOff)}:00 hour.`
+        : `The rest of ${DAYS[cell.day]} has nothing else.`;
   const time = (minute: number) => `${pad(cell.hour)}:${pad(minute)}`;
   const left = (minute: number) => ({ left: `${(minute / 60) * 100}%` });
 
@@ -74,7 +81,7 @@ export function HourDetail({ cell, now, week, jobs, counts, filtered, alwaysOn, 
       {rows.length === 0 ? (
         <p class="ch-empty">
           {filtered ? 'Nothing here matches your filter. ' : alwaysOn ? 'Only the around the clock workflows below run in this hour. ' : 'Nothing is scheduled in this hour. '}
-          {later === -1 ? `The rest of ${DAYS[cell.day]} has nothing else.` : `The next run that day is in the ${pad(later)}:00 hour.`}
+          {rest}
         </p>
       ) : (
         <div class="ch-lanes">
@@ -112,8 +119,8 @@ export function HourDetail({ cell, now, week, jobs, counts, filtered, alwaysOn, 
                       </span>
                     ))}
                   </span>
-                  <Switch job={job} saving={saving.has(job.id)} onClick={() => onToggle(job)} />
-                  <button type="button" class="ch-btn" aria-label={`Open ${job.name}`} onClick={() => onOpen(job.id)}>
+                  <Switch job={job} title={titleOf(job)} saving={saving.has(job.id)} onClick={() => onToggle(job)} />
+                  <button type="button" class="ch-btn" aria-label={`Open ${titleOf(job)}`} onClick={() => onOpen(job.id)}>
                     Open
                   </button>
                 </li>

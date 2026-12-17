@@ -13,7 +13,8 @@ export interface ScheduleJob {
 export interface ListedJob {
   job: ScheduleJob;
   label: string;
-  next: Date | null;
+  next: Date | null; // as of the moment the week was placed
+  cron?: string; // to find the run after next, for entries with a next
 }
 export interface PlacedWeek {
   start: Date; // Monday 00:00 in the shown zone
@@ -104,6 +105,8 @@ function hoursOf(cron: string, zone: string, week: PlacedWeek): number[] {
   return found;
 }
 
+export const nextRun = (cron: string, timeZone: string, after: Date): Date | null => parseCron(cron, timeZone).nextRun(after);
+
 export function placeWeek(jobs: ScheduleJob[], now: Date, timeZone: string): PlacedWeek {
   // The last Monday 00:00 in the shown zone that is not after now.
   const monday = parseCron('0 0 * * 1', timeZone);
@@ -131,7 +134,7 @@ export function placeWeek(jobs: ScheduleJob[], now: Date, timeZone: string): Pla
   const walked = new Map<string, number[]>(); // jobs with the same cron text and zone are walked once
   for (const job of jobs) {
     for (const rule of job.rules) {
-      const listed = (label: string, next: Date | null = null): ListedJob => ({ job, label, next });
+      const listed = (label: string, next: Date | null = null, cron?: string): ListedJob => ({ job, label, next, cron });
       if (rule.repeat !== 'weekly' && rule.repeat !== 'monthly') {
         week[rule.repeat].push(listed(rule.label));
         continue;
@@ -144,7 +147,7 @@ export function placeWeek(jobs: ScheduleJob[], now: Date, timeZone: string): Pla
         const key = `${job.timeZone}|${rule.cron}`;
         let found = walked.get(key);
         if (!found) walked.set(key, (found = hoursOf(rule.cron, job.timeZone, week)));
-        const next = rule.repeat === 'monthly' || found.length === 0 ? parseCron(rule.cron, job.timeZone).nextRun(now) : null;
+        const next = rule.repeat === 'monthly' || found.length === 0 ? nextRun(rule.cron, job.timeZone, now) : null;
         if (found.length === hours.length) {
           week.saturated.add(rule);
           week.always.push(listed(rule.label));
@@ -155,7 +158,7 @@ export function placeWeek(jobs: ScheduleJob[], now: Date, timeZone: string): Pla
           }
         }
         // A weekly rule that places nothing this week goes to monthly, whatever its repeat says.
-        if (rule.repeat === 'monthly' || found.length === 0) week.monthly.push(listed(rule.label, next));
+        if (rule.repeat === 'monthly' || found.length === 0) week.monthly.push(listed(rule.label, next, rule.cron));
       } catch {
         week.unreadable.push(listed(rule.label));
       }

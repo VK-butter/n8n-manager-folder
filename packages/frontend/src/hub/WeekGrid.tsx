@@ -12,6 +12,8 @@ const STEPS: Record<string, [number, number] | undefined> = {
   ArrowDown: [1, 0],
 };
 
+/** Alt+Left is the browser's back, so arrows with a modifier are not ours. */
+export const hasModifier = (e: KeyboardEvent) => e.altKey || e.ctrlKey || e.metaKey;
 export const pad = (n: number) => String(n).padStart(2, '0');
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -32,7 +34,7 @@ export function WeekGrid({ counts, max, now, selected, onSelect, theme }: {
 
   const onKeyDown = (e: KeyboardEvent) => {
     const step = STEPS[e.key];
-    if (!step) return;
+    if (!step || hasModifier(e)) return;
     e.preventDefault();
     const next = { day: (selected.day + step[0] + 7) % 7, hour: (selected.hour + step[1] + 24) % 24 };
     onSelect(next);
