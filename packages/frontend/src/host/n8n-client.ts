@@ -72,6 +72,7 @@ function triggersOf(nodes: unknown[]): TriggerNode[] {
 export class N8nRestClient implements N8nHostPort {
   private readonly base: string;
   private published = new Map<string, TriggerNode[]>(); // trigger nodes of the versions that ran at the last listTriggers
+  private mcpEnabledCache: boolean | null = null;
 
   constructor(restPrefix = 'rest') {
     this.base = `/${restPrefix.replace(/^\/+|\/+$/g, '')}`;
@@ -149,6 +150,8 @@ export class N8nRestClient implements N8nHostPort {
         versionId: w.versionId,
         activeVersionId: w.activeVersionId,
         timezone: typeof tz === 'string' && tz && tz !== 'DEFAULT' ? tz : undefined,
+        availableInMCP:
+          typeof w.settings?.availableInMCP === 'boolean' ? w.settings.availableInMCP : undefined,
         checksum: w.checksum,
         updatedAt: w.updatedAt ?? new Date().toISOString(),
         createdAt: w.createdAt,
@@ -225,6 +228,39 @@ export class N8nRestClient implements N8nHostPort {
     const s = await this.request<{ timezone?: unknown }>('/settings');
     if (typeof s?.timezone !== 'string' || !s.timezone) throw new Error('n8n did not say which time zone it uses.');
     return s.timezone;
+  }
+
+  async getMcpEnabled(): Promise<boolean> {
+    if (this.mcpEnabledCache !== null) return this.mcpEnabledCache;
+    try {
+      const s = await this.request<{
+        moduleSettings?: { mcp?: { enabled?: unknown } };
+        mcp?: { enabled?: unknown };
+        mcpEnabled?: unknown;
+      }>('/settings');
+      const enabled = Boolean(s?.moduleSettings?.mcp?.enabled ?? s?.mcp?.enabled ?? s?.mcpEnabled);
+      this.mcpEnabledCache = enabled;
+      return enabled;
+    } catch {
+      return false;
+    }
+  }
+
+  async setWorkflowMcpAccess(
+    workflowId: string,
+    availableInMCP: boolean,
+    checksum?: string,
+  ): Promise<void> {
+    const current = await this.request<RawWorkflow>(`/workflows/${encodeURIComponent(workflowId)}`);
+    const settings = { ...(current.settings ?? {}), availableInMCP };
+    const expectedChecksum = checksum ?? current.checksum;
+    await this.request(`/workflows/${encodeURIComponent(workflowId)}?forceSave=true`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        settings,
+        ...(expectedChecksum ? { expectedChecksum } : {}),
+      }),
+    });
   }
 
   async createWorkflow(options: { name?: string; tagIds?: string[] }): Promise<WorkflowSummary> {

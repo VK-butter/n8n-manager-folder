@@ -9,11 +9,10 @@ import {
   Archive,
   ArchiveRestore,
   ChevronRight,
-  Copy,
-  Crosshair,
   Folder,
   GripVertical,
   Layers,
+  MoreVertical,
   Pencil,
   Pin,
   Plus,
@@ -21,7 +20,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Tag,
-  Trash2,
   X,
 } from './Icons.js';
 import { IsometricRelationMap } from './IsometricRelationMap.js';
@@ -42,9 +40,11 @@ const RESIZABLE_COLUMNS: ReadonlyArray<{
 export function EmbeddedFolderView({
   snapshot,
   controller,
+  onOpenWorkflowMenu,
 }: {
   snapshot: FolderModalSnapshot;
   controller: FolderModalController;
+  onOpenWorkflowMenu?: (workflowId: string, triggerEl: HTMLElement) => void;
 }) {
   const [renamingWfId, setRenamingWfId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
@@ -353,7 +353,12 @@ export function EmbeddedFolderView({
               ))}
             </div>
 
-            <div class="fm-table-card">
+            <div
+              class="fm-table-card"
+              onScroll={() => {
+                if (snapshot.openWorkflowMenuId !== null) controller.setOpenWorkflowMenuId(null);
+              }}
+            >
             {visibleWorkflows.length === 0 ? (
               <div class="fm-empty">
                 No workflows match this view yet. Drag workflows onto a folder or click{' '}
@@ -509,15 +514,6 @@ export function EmbeddedFolderView({
                       <button
                         type="button"
                         class="fm-icon-btn"
-                        title="Focus on 2.5D map"
-                        aria-label={`Focus ${wf.name} on map`}
-                        onClick={() => controller.selectNode(wf.id)}
-                      >
-                        <Crosshair size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        class="fm-icon-btn"
                         title={isPinned ? 'Unpin workflow' : 'Pin workflow'}
                         aria-label={isPinned ? `Unpin ${wf.name}` : `Pin ${wf.name}`}
                         data-testid={`fm-pin-wf-btn-${wf.name}`}
@@ -530,6 +526,7 @@ export function EmbeddedFolderView({
                         class="fm-icon-btn"
                         title="Rename"
                         aria-label={`Rename ${wf.name}`}
+                        data-testid={`fm-rename-wf-btn-${wf.name}`}
                         onClick={() => {
                           setRenamingWfId(wf.id);
                           setRenameText(wf.name);
@@ -540,40 +537,33 @@ export function EmbeddedFolderView({
                       <button
                         type="button"
                         class="fm-icon-btn"
-                        title="Duplicate"
-                        aria-label={`Duplicate ${wf.name}`}
-                        onClick={() => void controller.duplicateWorkflow(wf.id)}
-                      >
-                        <Copy size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        class="fm-icon-btn"
                         title={wf.isArchived ? 'Unarchive' : 'Archive'}
                         aria-label={wf.isArchived ? `Unarchive ${wf.name}` : `Archive ${wf.name}`}
+                        data-testid={`fm-archive-wf-btn-${wf.name}`}
                         onClick={() => void controller.archiveToggle(wf)}
                       >
                         {wf.isArchived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
                       </button>
-                      {snapshot.pendingDeleteWorkflowId === wf.id ? (
-                        <button
-                          type="button"
-                          class="fm-btn fm-btn-sm fm-btn-danger"
-                          onClick={() => void controller.deleteWorkflow(wf)}
-                        >
-                          Confirm
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          class="fm-icon-btn"
-                          title="Delete permanently"
-                          aria-label={`Delete ${wf.name}`}
-                          onClick={() => controller.setPendingDeleteWorkflowId(wf.id)}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        class="fm-icon-btn"
+                        title="More actions"
+                        aria-label={`More actions for ${wf.name}`}
+                        aria-haspopup="menu"
+                        aria-expanded={snapshot.openWorkflowMenuId === wf.id}
+                        data-testid={`fm-wf-menu-btn-${wf.name}`}
+                        onClick={(e) => {
+                          if (onOpenWorkflowMenu) {
+                            onOpenWorkflowMenu(wf.id, e.currentTarget);
+                          } else {
+                            controller.setOpenWorkflowMenuId(
+                              snapshot.openWorkflowMenuId === wf.id ? null : wf.id,
+                            );
+                          }
+                        }}
+                      >
+                        <MoreVertical size={13} />
+                      </button>
                     </div>
                   </div>
                 );

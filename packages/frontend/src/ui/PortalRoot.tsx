@@ -6,6 +6,7 @@ import { EmbeddedFolderView } from './EmbeddedFolderView.js';
 import { ActopusMark, Check, X } from './Icons.js';
 import { SidebarTree } from './SidebarTree.js';
 import { SmartGroupModal } from './SmartGroupModal.js';
+import { WorkflowActionMenu, type MenuAnchor } from './WorkflowActionMenu.js';
 
 interface PortalRootProps {
   snapshot: FolderModalSnapshot;
@@ -135,6 +136,7 @@ export function PortalRoot({ snapshot, controller }: PortalRootProps) {
   const { modal } = snapshot;
   const [draggingSidebar, setDraggingSidebar] = useState(false);
   const sidebarDragCleanupRef = useRef<(() => void) | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
 
   useEffect(() => () => {
     sidebarDragCleanupRef.current?.();
@@ -172,6 +174,33 @@ export function PortalRoot({ snapshot, controller }: PortalRootProps) {
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onEnd);
     window.addEventListener('pointercancel', onEnd);
+  };
+
+  const menuWorkflow =
+    snapshot.modalOpen && snapshot.openWorkflowMenuId
+      ? snapshot.workflowsById.get(snapshot.openWorkflowMenuId)
+      : undefined;
+
+  const handleOpenWorkflowMenu = (workflowId: string, triggerEl: HTMLElement) => {
+    if (snapshot.openWorkflowMenuId === workflowId) {
+      setMenuAnchor(null);
+      controller.setOpenWorkflowMenuId(null);
+      return;
+    }
+    const r = triggerEl.getBoundingClientRect();
+    setMenuAnchor({
+      workflowId,
+      rect: {
+        top: r.top,
+        bottom: r.bottom,
+        left: r.left,
+        right: r.right,
+        width: r.width,
+        height: r.height,
+      },
+      triggerEl,
+    });
+    controller.setOpenWorkflowMenuId(workflowId);
   };
 
   return (
@@ -219,10 +248,27 @@ export function PortalRoot({ snapshot, controller }: PortalRootProps) {
               }}
             />
             <div class="fm-hub-main" data-testid="fm-embedded-view-pane">
-              <EmbeddedFolderView snapshot={snapshot} controller={controller} />
+              <EmbeddedFolderView
+                snapshot={snapshot}
+                controller={controller}
+                onOpenWorkflowMenu={handleOpenWorkflowMenu}
+              />
             </div>
           </div>
         </div>
+      )}
+
+      {menuWorkflow && (
+        <WorkflowActionMenu
+          workflow={menuWorkflow}
+          mcpEnabled={snapshot.mcpEnabled}
+          anchor={menuAnchor}
+          controller={controller}
+          onClose={() => {
+            setMenuAnchor(null);
+            controller.setOpenWorkflowMenuId(null);
+          }}
+        />
       )}
 
       {modal.kind === 'bulk-organizer' && (
@@ -269,6 +315,42 @@ export function PortalRoot({ snapshot, controller }: PortalRootProps) {
                 onClick={() => void controller.confirmDeleteFolder(modal.folder.id)}
               >
                 Delete Folder
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modal.kind === 'delete-workflow' && (
+        <div class="fm-backdrop" onClick={() => controller.closeModal()}>
+          <div
+            class="fm-modal"
+            data-testid="fm-delete-workflow-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: 0 }}>Delete Workflow “{modal.workflow.name}”?</h3>
+            {snapshot.error && (
+              <ErrorBanner
+                error={snapshot.error}
+                onDismiss={() => controller.dismissError()}
+              />
+            )}
+            <p style={{ margin: 0 }}>
+              This will permanently delete this archived workflow from n8n and remove any Managed
+              Folder assignment. This action cannot be undone.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button type="button" class="fm-btn" onClick={() => controller.closeModal()}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="fm-btn fm-btn-danger"
+                data-testid="fm-confirm-delete-workflow"
+                disabled={snapshot.busyAction !== null}
+                onClick={() => void controller.deleteWorkflow(modal.workflow)}
+              >
+                Delete Workflow
               </button>
             </div>
           </div>

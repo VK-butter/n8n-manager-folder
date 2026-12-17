@@ -20,7 +20,7 @@ import {
 import { collectFolderSubtreeIds } from '../src/domain/folder-paths.js';
 import type { WorkflowDependenciesMap } from '../src/domain/relation-graph.js';
 import type { N8nTag, WorkflowSummary } from '../src/domain/workflows.js';
-import { DEFAULT_PREFS, type ViewPreferences } from '../src/host/prefs.js';
+import { DEFAULT_PREFS, loadPrefs, type ViewPreferences } from '../src/host/prefs.js';
 
 function createHarness(opts?: {
   folders?: ManagedFolder[];
@@ -778,5 +778,178 @@ describe('FolderModalController resize preferences (#21)', () => {
     for (const fn of Object.values(folderService)) {
       expect(fn).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe('#20 workflow row actions, MCP access, and archive-gated delete', () => {
+  it('hydrates mcpEnabled only when modalOpen is true to preserve Command Hub /settings invariant', async () => {
+    const { controller, n8nHost } = createHarness({
+      workflows: [
+        {
+          id: 'w1',
+          name: 'etl__orders',
+          active: true,
+          isArchived: false,
+          updatedAt: '2026-12-17T01:00:00Z',
+          tags: [],
+        },
+      ],
+    });
+    const getMcpEnabled = vi.fn(async () => true);
+    n8nHost.getMcpEnabled = getMcpEnabled;
+
+    // Background refresh (e.g. from Command Hub) must NOT query /rest/settings
+    await controller.refreshData();
+    expect(getMcpEnabled).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().mcpEnabled).toBe(false);
+
+    // Opening the Folder Modal hydrates mcpEnabled
+    controller.openHub();
+    await controller.refreshData();
+    expect(getMcpEnabled).toHaveBeenCalled();
+    expect(controller.getSnapshot().mcpEnabled).toBe(true);
+  });
+
+  it('refuses requestDeleteWorkflow and deleteWorkflow for non-archived workflows and deletes archived ones', async () => {
+    const activeWf: WorkflowSummary = {
+      id: 'w-active',
+      name: 'etl__active',
+      active: true,
+      isArchived: false,
+      updatedAt: '2026-12-17T01:00:00Z',
+      tags: [],
+    };
+    const archivedWf: WorkflowSummary = {
+      id: 'w-arch',
+      name: 'etl__old',
+      active: false,
+      isArchived: true,
+      updatedAt: '2026-12-17T01:00:00Z',
+      tags: [],
+    };
+    const { controller, folderService, n8nHost } = createHarness({
+      workflows: [activeWf, archivedWf],
+      assignments: [{ workflowId: 'w-arch', folderId: 'f1', assignedAt: '' }],
+    });
+    controller.openHub();
+    await controller.refreshData();
+
+    controller.setOpenWorkflowMenuId('w-active');
+    controller.requestDeleteWorkflow(activeWf);
+    expect(controller.getSnapshot().modal.kind).toBe('none');
+    expect(controller.getSnapshot().openWorkflowMenuId).toBeNull();
+    expect(controller.getSnapshot().error).toBe('Only archived workflows can be deleted');
+
+    expect(await controller.deleteWorkflow(activeWf)).toBe(false);
+    expect(n8nHost.deleteWorkflow).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().error).toBe('Only archived workflows can be deleted');
+
+    // Archived workflow opens confirmation modal and stays open on failure
+    controller.requestDeleteWorkflow(archivedWf);
+    expect(controller.getSnapshot().modal).toEqual({ kind: 'delete-workflow', workflow: archivedWf });
+    vi.mocked(n8nHost.deleteWorkflow).mockRejectedValueOnce(new Error('Delete blocked'));
+    expect(await controller.deleteWorkflow(archivedWf)).toBe(false);
+    expect(controller.getSnapshot().modal.kind).toBe('delete-workflow');
+    expect(controller.getSnapshot().error).toBe('Delete blocked');
+
+    // Retry succeeds, deletes workflow + assignment, closes modal
+    expect(await controller.deleteWorkflow(archivedWf)).toBe(true);
+    expect(n8nHost.deleteWorkflow).toHaveBeenCalledWith(archivedWf);
+    expect(folderService.deleteAssignment).toHaveBeenCalledWith('w-arch');
+    expect(controller.getSnapshot().modal.kind).toBe('none');
+    expect(controller.getSnapshot().workflows.map((w) => w.id)).toEqual(['w-active']);
+  });
+
+  it('toggles MCP access and preserves checksum', async () => {
+    const wf: WorkflowSummary = {
+      id: 'w1',
+      name: 'etl__orders',
+      active: true,
+      isArchived: false,
+      availableInMCP: false,
+      checksum: 'chk-1',
+      updatedAt: '2026-12-17T01:00:00Z',
+      tags: [],
+    };
+    const { controller, n8nHost } = createHarness({ workflows: [wf] });
+    const setMcp = vi.fn(async (_id: string, next: boolean) => {
+      wf.availableInMCP = next;
+    });
+    n8nHost.setWorkflowMcpAccess = setMcp;
+
+    controller.openHub();
+    await controller.refreshData();
+
+    controller.setOpenWorkflowMenuId('w1');
+    expect(await controller.toggleMcpAccess(wf)).toBe(true);
+    expect(setMcp).toHaveBeenCalledWith('w1', true, 'chk-1');
+    expect(controller.getSnapshot().openWorkflowMenuId).toBeNull();
+    expect(controller.getSnapshot().workflows[0]?.availableInMCP).toBe(true);
+  });
+
+  it('handleEscapeKey closes modal, then openWorkflowMenuId, then modalOpen', async () => {
+    const { controller } = createHarness();
+    controller.openHub();
+    await controller.refreshData();
+
+    controller.openBulkOrganizer();
+    expect(controller.handleEscapeKey()).toBe(true);
+    expect(controller.getSnapshot().modal.kind).toBe('none');
+    expect(controller.getSnapshot().modalOpen).toBe(true);
+
+    controller.setOpenWorkflowMenuId('w1');
+    expect(controller.handleEscapeKey()).toBe(true);
+    expect(controller.getSnapshot().openWorkflowMenuId).toBeNull();
+    expect(controller.getSnapshot().modalOpen).toBe(true);
+
+    expect(controller.handleEscapeKey()).toBe(true);
+    expect(controller.getSnapshot().modalOpen).toBe(false);
+
+    expect(controller.handleEscapeKey()).toBe(false);
+  });
+
+  it('openWorkflowInNewTab keeps modal open and focusWorkflowOnMap switches list mode to split', async () => {
+    const { folderService, n8nHost } = createHarness({
+      workflows: [
+        {
+          id: 'w 1',
+          name: 'etl__orders',
+          active: false,
+          isArchived: false,
+          updatedAt: '2026-12-17T01:00:00Z',
+          tags: [],
+        },
+      ],
+    });
+    const openInNewTab = vi.fn();
+    let prefs = loadPrefs();
+    const controller = new FolderModalController({
+      folderService,
+      n8nHost,
+      prefsStorage: {
+        load: () => ({ ...prefs }),
+        save: (next) => {
+          prefs = { ...next };
+        },
+      },
+      openInNewTab,
+    });
+
+    controller.openHub();
+    await controller.refreshData();
+    expect(controller.getSnapshot().resolvedStageMode).toBe('list');
+
+    controller.setOpenWorkflowMenuId('w 1');
+    controller.openWorkflowInNewTab('w 1');
+    expect(openInNewTab).toHaveBeenCalledWith('/workflow/w%201');
+    expect(controller.getSnapshot().openWorkflowMenuId).toBeNull();
+    expect(controller.getSnapshot().modalOpen).toBe(true);
+
+    controller.setOpenWorkflowMenuId('w 1');
+    controller.focusWorkflowOnMap('w 1');
+    expect(controller.getSnapshot().selectedNodeId).toBe('w 1');
+    expect(controller.getSnapshot().openWorkflowMenuId).toBeNull();
+    expect(controller.getSnapshot().prefs.stageMode).toBe('split');
+    expect(controller.getSnapshot().resolvedStageMode).toBe('split');
   });
 });
