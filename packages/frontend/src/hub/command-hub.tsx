@@ -239,6 +239,7 @@ export function createCommandHub(deps: CommandHubDeps): {
     const on = !job.active; // the opposite of what the user saw
     if (switching.has(id)) throw new Error('It is still being switched. Try again in a moment.');
     const openedAs = page;
+    const isCurrent = status === 'ready'; // otherwise the hour on screen can be from another version than the draft
     const seen = drawn.get(id); // what the user saw, which can be older than the click
     const change = async () => {
       const now = await deps.n8nApi.getPublished(id); // the list can be old
@@ -248,6 +249,7 @@ export function createCommandHub(deps: CommandHubDeps): {
       if (on && (version?.versionId !== seen?.versionId || (!version && now.versionId !== workflow.versionId))) {
         throw new Error('It was changed in n8n a moment ago. Check it and switch it on again.');
       }
+      if (on && !version && !isCurrent) throw new Error('Its schedule is still being read. Try again in a moment.');
       if (!on && now.activeVersionId) {
         // Before the request, so that a page reload during it loses nothing
         const nodes = now.nodes && now.nodes.filter((n) => readScheduleRules([n]).length > 0); // the page shows no others

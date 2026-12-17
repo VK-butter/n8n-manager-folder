@@ -8,6 +8,7 @@ const ENTRY = '[data-n8n-command-hub-entry]';
 const PAGE = '[data-n8n-command-hub-host]';
 const GONE = "The version that was running is no longer in n8n's history. Open the workflow to publish it.";
 const CHANGED = 'It was changed in n8n a moment ago. Check it and switch it on again.';
+const READING = 'Its schedule is still being read. Try again in a moment.';
 const CONFLICT = 'Workflow was changed by someone else';
 const HOST = `
   <div id="n8n-app"><main id="content"><div class="app-grid">
@@ -1108,6 +1109,39 @@ describe('switching', () => {
     await click(toggle());
     window.localStorage.removeItem(KEY);
     await expectDraftOnlyAfterShowingIt();
+  });
+
+  it.each(['fails', 'is still running'])('does not publish a draft whose hour was not shown, when the trigger read %s', async (how) => {
+    await open();
+    const { closed, release } = gate();
+    before = how === 'fails' ? refuse(' nodes', 500) : (call) => (call.endsWith(' nodes') ? closed : undefined);
+    flows[0]!.activeVersionId = null; // in the editor of n8n
+    saved();
+    await settle();
+    expect(isOff()).toBe(true); // still at 09:00, where v1 ran
+    await click(toggle());
+    expect(posts()).toEqual([]);
+    expect(alerts().join()).toContain(READING);
+    before = () => {};
+    release();
+    if (how === 'fails') await click(tryAgain());
+    await settle();
+    expect(row()).toBeUndefined();
+    await click(root().querySelector<HTMLElement>('[data-cell="3-10"]')!);
+    expect(isOff()).toBe(true); // at the draft's 10:00
+    await click(toggle());
+    expect(posts()).toEqual(['POST /rest/workflows/a/activate {"versionId":"v2","expectedChecksum":"v2:null"}']);
+  });
+
+  it('switches a remembered version on and off while the triggers cannot be read', async () => {
+    await open();
+    before = refuse(' nodes', 500);
+    for (const state of ['false', 'true', 'false']) {
+      await click(toggle());
+      expect(checked()).toBe(state);
+    }
+    expect(posts()[1]).toContain('"versionId":"v1"');
+    expect(alerts().join()).not.toContain(READING);
   });
 
   it('forgets a replaced version that was stored before the clock was set back', async () => {
