@@ -20,20 +20,31 @@ The **Command Hub** is a page that people open many times a day to see what runs
    - n8n listens for shortcuts on `document`, partly in the capture phase, so stopping an event at our own element is too late. While the page is open, `keydown`, `keyup`, `copy`, `cut` and `paste` are stopped on `window`, wherever focus is. The page gets its `keydown` as a copy that cannot leave the Shadow Root.
    - n8n's own fields and dialogs still get everything, and its menus get the keys that move in a menu. While a dialog, menu or popover of n8n's is visible above the page, `Escape` is n8n's and the page stays open.
    - An event whose target is `document` itself passes. n8n sends those to itself, for example a Cmd+K from its search button; a key that a person presses never has that target.
+   - A field, dialog or menu that the page covers counts as covered: its keys do not reach n8n, and `Escape` and `Alt+H` close the page.
+   - Enter and Space on the sidebar entry never reach n8n, also while the page is closed. In the editor they would open or rename the selected node.
+   - A `keyup` whose `keydown` reached n8n before the page opened still reaches it. Otherwise n8n would think that Ctrl or Space is still held.
    - The browser's default actions are left alone, so Enter and Space still press a button of n8n's.
 
-4. **Switching on brings back the version that ran**:
-   - n8n publishes the newest draft. The page remembers the version of each workflow that it switches off, in memory and in `sessionStorage`, until it sees the workflow switched on or n8n reports that it was published.
-   - A switch that fails removes nothing, because an error does not say whether n8n made the change. A refresh that starts after the answer shows it.
-   - Each switch first reads the workflow. If somebody else already switched it, the page only refreshes. Otherwise it sends the checksum of that read, and n8n refuses with 409 if the workflow has changed since. The workflow list has no checksum. Without a remembered version, a draft that is newer than the one on screen is not published: the page refreshes and asks the user to check it.
+4. **Keyboard focus stays on what can be seen**:
+   - While the page is open, focus does not stay on a control of n8n's that the page covers, because Enter would press a button that nobody sees. `Shift+Tab` from the page goes to the sidebar entry, and `Tab` from the sidebar to the heading of the page. When n8n moves focus by script, it returns to where it was in the page.
+   - n8n's sidebar, toasts, open dialogs and menus keep focus. The page acts once per focus event, after n8n's own listeners, so a focus trap of n8n's has the last word.
+   - Covered means that the page is above the element at the middle of its visible part. An element without a visible part is covered too, unless it belongs to the sidebar or to a dialog or menu above the page.
 
-5. **Failure**:
+5. **Switching on brings back the version that ran**:
+   - n8n publishes the newest draft. The page remembers the version of each workflow that it switches off in `localStorage`, for every tab and without a time limit. It reads the stored versions again at each use and changes one at a time. If the browser refuses to store them, the tab keeps them in memory.
+   - A version is forgotten only when switching it on from the page succeeded, when the workflow list shows another version running, or when n8n reports that the workflow was published. A list that was asked for before the version was remembered does not count.
+   - Seeing the same version run is no reason to forget it, and neither is a switch that fails: an error does not say whether n8n made the change, and the change can come later.
+   - Only the schedule triggers of that version are stored with it, to show its hours.
+   - Each switch first reads the workflow. If somebody else already switched it, the page only refreshes. If what is remembered changed during that read, it asks the user to check it. Otherwise it sends the checksum of that read, and n8n refuses with 409 if the workflow has changed since. The workflow list has no checksum. Without a remembered version, a draft that is newer than the one in the list that was read last is not published: the page refreshes and asks the user to check it.
+
+6. **Failure**:
    - An error closes the page or removes the entry and leaves one console warning. It does not set off the **Graceful Fallback**, which removes both when something else does.
 
 ## Consequences
 
-- A new n8n version may rename `#side-menu` or `#sidebar`, or build its dialogs and menus without `role` and `.el-overlay`. That costs the entry, the position of the page, or the keys of a dialog that is open above the page. All three belong on the checklist for an n8n upgrade.
+- A new n8n version may rename `#side-menu` or `#sidebar`, or build its dialogs and menus without `role` and `.el-overlay`. That costs the entry, the position of the page, or the keys and the focus of a dialog that is open above the page. All three belong on the checklist for an n8n upgrade.
 - The page shows what somebody publishes elsewhere only after the next refresh, but a switch never replaces it.
-- If a switch-off takes effect only after its error and the refresh that follows, the page has seen the workflow on and forgets the version. Switching it on then publishes the draft, which is what the page shows.
 - An n8n that sends no checksum cannot refuse a change made between the read and the switch.
-- If a workflow was switched off here, and then published and switched off again in another browser, the page does not know. Switching it on brings back the version that it remembers.
+- If a workflow was switched off here, and then published and switched off again in another browser, the page does not know. Switching it on brings back the older version that it remembers. This has no time limit.
+- The same holds if a switch from the page failed or had no answer and the same version ran on: when somebody later switches it off elsewhere and edits the draft, the page brings back the version that ran, not the draft. The page shows the hours of that version.
+- Another browser, or a tab whose browser refuses to store anything, does not know the version. Switching on there publishes the draft that the page shows.
