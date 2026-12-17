@@ -8,6 +8,8 @@ import {
   type SmartGroupRule,
   type WorkflowSummary,
 } from '@n8n-fm/shared';
+import { createCommandHub } from '../hub/command-hub.js';
+import { inHostControl, watchHostTheme } from '../hub/host-layout.js';
 import tokensCss from '../styles/tokens.css?inline';
 import { PortalRoot } from '../ui/PortalRoot.js';
 import type { PluginState } from '../ui/state.js';
@@ -103,6 +105,8 @@ export function startPlugin(): HostController {
   let mascotHandle: ActopusLauncherHandle | null = null;
   let dataLoaded = false;
   let loadingPromise: Promise<void> | null = null;
+  let loadAgain = false;
+  let signedOut = false;
 
   const updateState = (patch: Partial<PluginState>) => {
     state = { ...state, ...patch };
@@ -118,7 +122,8 @@ export function startPlugin(): HostController {
   const setHubOpen = (open: boolean) => {
     if (fallback.isTriggered()) return;
     if (open && !isAuthenticatedAppPath(window.location.pathname)) return;
-    mascotHandle?.setModalOpen(open);
+    if (open) commandHub.close();
+    mascotHandle?.setModalOpen(open || commandHub.isOpen());
     updateState({
       modalOpen: open,
       ...(open ? {} : { modal: { kind: 'none' } }),
@@ -128,47 +133,66 @@ export function startPlugin(): HostController {
     }
   };
 
+  /** A call during a refresh makes it run once more, because the running one may have read the older state. */
   const refreshData = async (): Promise<void> => {
     if (fallback.isTriggered()) return;
-    if (loadingPromise) return loadingPromise;
+    if (loadingPromise) {
+      loadAgain = true;
+      return loadingPromise;
+    }
 
     loadingPromise = (async () => {
-      updateState({ loading: true, error: null });
       try {
-        const [boot, tags] = await Promise.all([folderApi.bootstrap(), n8nApi.listTags()]);
-        const workflows = await n8nApi.listWorkflows(tags);
-        const dependenciesByWorkflow = await n8nApi
-          .getWorkflowDependencies(workflows.map((w) => w.id))
-          .catch(() => ({}));
-        dataLoaded = true;
-        updateState({
-          loading: false,
-          error: null,
-          folders: boot.folders,
-          assignments: boot.assignments,
-          pins: boot.pins,
-          smartGroups: boot.smartGroups,
-          tags,
-          workflows,
-          dependenciesByWorkflow,
-        });
-      } catch (err) {
-        const status = (err as { status?: number }).status;
-        if (status === 401) {
-          // User has not signed in yet; keep silent until authenticated
-          updateState({ loading: false, error: null });
-        } else {
-          updateState({
-            loading: false,
-            error: err instanceof Error ? err.message : 'Unable to reach Folder Service',
-          });
-        }
+        let loaded: boolean;
+        do {
+          loadAgain = false;
+          loaded = await loadOnce();
+        } while (loadAgain && !fallback.isTriggered());
+        if (loaded) commandHub.sharedChanged();
       } finally {
         loadingPromise = null;
       }
     })();
 
     return loadingPromise;
+  };
+
+  const loadOnce = async (): Promise<boolean> => {
+    updateState({ loading: true, error: null });
+    try {
+      const [boot, tags] = await Promise.all([folderApi.bootstrap(), n8nApi.listTags()]);
+      const workflows = await n8nApi.listWorkflows(tags);
+      const dependenciesByWorkflow = await n8nApi
+        .getWorkflowDependencies(workflows.map((w) => w.id))
+        .catch(() => ({}));
+      dataLoaded = true;
+      signedOut = false;
+      updateState({
+        loading: false,
+        error: null,
+        folders: boot.folders,
+        assignments: boot.assignments,
+        pins: boot.pins,
+        smartGroups: boot.smartGroups,
+        tags,
+        workflows,
+        dependenciesByWorkflow,
+      });
+      return true;
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      signedOut = status === 401;
+      if (signedOut) {
+        // User has not signed in yet; keep silent until authenticated
+        updateState({ loading: false, error: null });
+      } else {
+        updateState({
+          loading: false,
+          error: err instanceof Error ? err.message : 'Unable to reach Folder Service',
+        });
+      }
+      return false;
+    }
   };
 
   const resolveTagIdsByName = async (tagNames: string[]): Promise<string[]> => {
@@ -434,42 +458,15 @@ export function startPlugin(): HostController {
     }
   }
 
-  const syncTheme = (): void => {
-    if (!portalHost) return;
-    const bodyTheme = document.body?.getAttribute('data-theme');
-    const htmlTheme = document.documentElement?.getAttribute('data-theme');
-    const theme = bodyTheme || htmlTheme;
-    const isLight =
-      theme === 'light' ||
-      Boolean(document.body?.classList.contains('theme-light')) ||
-      (!theme &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-color-scheme: light)').matches);
-    portalHost.setAttribute('data-theme', isLight ? 'light' : 'dark');
-  };
-
   function ensurePortalMounted(): void {
     if (portalHost && document.contains(portalHost)) return;
     if (!document.body) return;
     portalHost = document.createElement('div');
     portalHost.setAttribute(PORTAL_HOST_ATTR, 'true');
-    syncTheme();
+    fallback.registerCleanup(watchHostTheme((theme) => portalHost?.setAttribute('data-theme', theme)));
     portalShadow = portalHost.attachShadow({ mode: 'open' });
     injectShadowStyles(portalShadow, tokensCss, nonce);
     document.body.appendChild(portalHost);
-
-    if (typeof MutationObserver !== 'undefined') {
-      const observer = new MutationObserver(() => syncTheme());
-      observer.observe(document.body, {
-        attributes: true,
-        attributeFilter: ['data-theme', 'class'],
-      });
-      observer.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['data-theme', 'class'],
-      });
-      fallback.registerCleanup(() => observer.disconnect());
-    }
   }
 
   function checkSimulatedFallbackParam(): boolean {
@@ -486,6 +483,36 @@ export function startPlugin(): HostController {
     return false;
   }
 
+  const switchWorkflow = async (workflow: WorkflowSummary, on: boolean, versionId?: string) => {
+    if (on && versionId) {
+      await n8nApi.activateVersion(workflow.id, versionId).catch((err: Error & { status?: number }) => {
+        if (err.status !== 404) throw err;
+        throw new Error(
+          "The version that was running is no longer in n8n's history. Open the workflow to publish it."
+        );
+      });
+    } else {
+      await n8nApi.togglePublish(workflow, on);
+    }
+    await refreshData();
+  };
+
+  // Created before the key listener below, so that keys are kept from n8n before they are acted on
+  const commandHub = createCommandHub({
+    nonce,
+    n8nApi,
+    shared: () =>
+      signedOut ? { ...state, error: 'n8n says that you are not signed in. Sign in again.' } : state,
+    refreshShared: refreshData,
+    switchWorkflow,
+    openWorkflow,
+    onOpenChange: (open) => {
+      if (open && state.modalOpen) setHubOpen(false);
+      mascotHandle?.setModalOpen(open);
+    },
+  });
+  fallback.registerCleanup(commandHub.destroy);
+
   const handleKeyDown = (e: KeyboardEvent) => {
     try {
       if (fallback.isTriggered()) return;
@@ -500,11 +527,24 @@ export function startPlugin(): HostController {
           setHubOpen(false);
           return;
         }
+        if (commandHub.isOpen() && !inHostControl(e.target)) {
+          e.preventDefault();
+          e.stopPropagation();
+          commandHub.close();
+          return;
+        }
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'f') {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
         setHubOpen(!state.modalOpen);
+      }
+      // e.code, because e.key is another letter on a Thai keyboard layout
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyH') {
+        if (isEditableTarget(e.composedPath()[0] ?? null) || !isAuthenticatedAppPath(window.location.pathname)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        commandHub.toggle();
       }
     } catch (err) {
       fallback.trigger(err instanceof Error ? err.message : 'Keyboard shortcut error');
@@ -548,6 +588,7 @@ export function startPlugin(): HostController {
       if (fallback.isTriggered()) return;
       if (checkSimulatedFallbackParam()) return;
       mascotHandle?.setPath(window.location.pathname);
+      commandHub.close();
       if (state.modalOpen) {
         setHubOpen(false);
       }
@@ -561,7 +602,7 @@ export function startPlugin(): HostController {
     hooks.workflow[op] = hooks.workflow[op] || [];
     hooks.workflow[op]!.push(() => {
       try {
-        if (state.modalOpen) {
+        if (state.modalOpen || commandHub.isOpen()) {
           void refreshData();
         } else {
           dataLoaded = false;

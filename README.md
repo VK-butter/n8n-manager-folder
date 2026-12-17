@@ -21,6 +21,12 @@ Point at it, tap it or go to it with the keyboard (Shift+Tab from the top of the
 
 To see a state without running anything, call `__n8nMascotDebug.set('error')` in the browser console (or `idle`, `running`, `waiting`, `success`).
 
+## Command Hub
+
+A page inside n8n that shows every scheduled workflow on a grid of 7 days by 24 hours: what runs when, which hours are crowded and which are free. Open it with the **Command Hub** entry in n8n's sidebar, or press `Alt+H` on any signed-in page. `Esc` closes it.
+
+Workflows can be switched off and on there. Switching one back on brings back the version that was running, not newer unpublished edits. The browser tab remembers that version until it is closed.
+
 ## Wayfinder Map
 
 Planning and investigation for this repository are tracked on GitHub Issues using the Wayfinder map:

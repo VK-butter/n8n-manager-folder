@@ -212,7 +212,10 @@ export class N8nRestClient {
   async getInstanceTimezone(): Promise<string> {
     try {
       const s = await this.request<{ timezone?: unknown }>('/settings');
-      if (typeof s?.timezone === 'string' && s.timezone) return s.timezone;
+      if (typeof s?.timezone === 'string' && s.timezone) {
+        new Intl.DateTimeFormat('en-US', { timeZone: s.timezone }); // throws on a zone that cannot be used
+        return s.timezone;
+      }
     } catch {
       // fall through to the browser's zone
     }

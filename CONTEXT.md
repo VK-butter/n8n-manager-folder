@@ -25,8 +25,12 @@ The swappable persistence boundary inside the Folder Service (defaulting to SQLi
 _Avoid_: metadata store, n8n DB, localStorage layer
 
 **Folder Modal**:
-The centered two-pane overlay mounted above the Host UI when the user clicks the Mascot or presses the shortcut, containing the navigation tree and workflow list without modifying n8n's sidebar or main content slot (which remain free for future Dashboard and Schedule pages).
+The centered two-pane overlay mounted above the Host UI when the user clicks the Mascot or presses the shortcut, containing the navigation tree and workflow list without modifying n8n's sidebar or main content slot.
 _Avoid_: sidebar tree, custom page, overlay dashboard
+
+**Command Hub**:
+The page laid over the Host UI to the right of n8n's sidebar that shows what runs when, opened from its own sidebar entry or with a shortcut.
+_Avoid_: dashboard, schedule page, calendar
 
 **Pinned Item**:
 A per-user bookmark of a workflow or Managed Folder persisted in the Folder Service to stay fixed at the top of that user's Folder Modal tree.

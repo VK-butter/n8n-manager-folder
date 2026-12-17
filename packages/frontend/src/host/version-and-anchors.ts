@@ -10,6 +10,8 @@ export interface HostVersionInfo {
 
 export const PORTAL_HOST_ATTR = 'data-n8n-folder-portal-host';
 export const MASCOT_HOST_ATTR = 'data-n8n-mascot-host';
+export const HUB_ENTRY_ATTR = 'data-n8n-command-hub-entry';
+export const HUB_HOST_ATTR = 'data-n8n-command-hub-host';
 export const FALLBACK_TOAST_ATTR = 'data-n8n-folder-fallback-toast';
 
 export function readCspNonce(): string {
@@ -118,7 +120,7 @@ export class GracefulFallbackController {
     this.cleanups = [];
 
     document
-      .querySelectorAll(`[${PORTAL_HOST_ATTR}], [${MASCOT_HOST_ATTR}]`)
+      .querySelectorAll(`[${PORTAL_HOST_ATTR}], [${MASCOT_HOST_ATTR}], [${HUB_ENTRY_ATTR}], [${HUB_HOST_ATTR}]`)
       .forEach((node) => node.remove());
 
     this.showOncePerVersionToast(reason, options?.forceToast);

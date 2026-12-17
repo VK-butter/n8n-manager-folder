@@ -223,4 +223,10 @@ describe('N8nRestClient.getInstanceTimezone', () => {
     settings({ ok: true, status: 200, json: async () => ({ data: {} }) });
     expect(await new N8nRestClient().getInstanceTimezone()).toBe(browser);
   });
+
+  it('falls back to the browser zone on a value that Intl cannot use', async () => {
+    settings({ ok: true, status: 200, json: async () => ({ data: { timezone: 'Mars/Olympus' } }) });
+    const browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(await new N8nRestClient().getInstanceTimezone()).toBe(browser);
+  });
 });
