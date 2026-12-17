@@ -35,6 +35,12 @@ function num(v: unknown, def: number, min = 0, max = Infinity): number {
   return n;
 }
 
+// An "=" string in a field that decides the time is an expression, whatever the field.
+const plain = (v: unknown): unknown => {
+  if (typeof v === 'string' && v.startsWith('=')) throw EXPR;
+  return v;
+};
+
 const pad = (n: number) => String(n).padStart(2, '0');
 const at = (h: number, min: number) => `${pad(h)}:${pad(min)}`;
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']; // cron numbering
@@ -77,18 +83,18 @@ function every(n: number, unit: 'second' | 'minute' | 'hour'): ScheduleRule {
 }
 
 function dayList(v: unknown, def: number[]): { days: number[]; cron: string; label: string } {
-  if (v !== undefined && v !== null && !Array.isArray(v)) throw BAD;
+  if (plain(v) !== undefined && v !== null && !Array.isArray(v)) throw BAD;
   const list: unknown[] = (v as unknown[] | null | undefined) ?? def;
-  const days = [...new Set(list.map((d) => num(d, 0, 0, 6)))].sort((a, b) => a - b);
+  const days = [...new Set(list.map((d) => (d == null ? num('x', 0) : num(d, 0, 0, 6))))].sort((a, b) => a - b);
   if (days.length === 0 || days.length === 7) return { days, cron: '*', label: 'Every day' };
   const monFirst = [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
   return { days, cron: days.join(','), label: monFirst.map((d) => DAYS[d]).join(', ') };
 }
 
 function scheduleInterval(i: unknown): ScheduleRule {
-  if (typeof i !== 'object' || i === null || Array.isArray(i)) throw BAD;
+  if (!isObj(plain(i))) throw BAD;
   const p = i as Record<string, unknown>;
-  const field = p.field ?? 'days';
+  const field = plain(p.field) ?? 'days';
   const minute = () => num(p.triggerAtMinute, 0, 0, 59);
   const hour = () => num(p.triggerAtHour, 0, 0, 23);
   switch (field) {
@@ -98,9 +104,9 @@ function scheduleInterval(i: unknown): ScheduleRule {
       return fromCron(p.expression);
     }
     case 'seconds':
-      return always(`Every ${plural(num(p.secondsInterval, 30, 1), 'second')}`);
+      return every(num(p.secondsInterval, 30, 1), 'second');
     case 'minutes':
-      return always(`Every ${plural(num(p.minutesInterval, 5, 1), 'minute')}`);
+      return every(num(p.minutesInterval, 5, 1), 'minute');
     case 'hours': {
       const n = num(p.hoursInterval, 1, 1);
       const min = minute();
@@ -141,11 +147,11 @@ function scheduleInterval(i: unknown): ScheduleRule {
 }
 
 function oldCronItem(i: unknown): ScheduleRule {
-  if (typeof i !== 'object' || i === null || Array.isArray(i)) throw BAD;
+  if (!isObj(plain(i))) throw BAD;
   const p = i as Record<string, unknown>;
   const hour = () => num(p.hour, 14, 0, 23);
   const minute = () => num(p.minute, 0, 0, 59);
-  switch (p.mode ?? 'everyDay') {
+  switch (plain(p.mode) ?? 'everyDay') {
     case 'everyMinute':
       return always('Every minute');
     case 'everyHour':
@@ -168,11 +174,10 @@ function oldCronItem(i: unknown): ScheduleRule {
       return generated(`Monthly, day ${day} at ${at(h, min)}`, `0 ${min} ${h} ${day} * *`);
     }
     case 'everyX': {
-      const unit = p.unit ?? 'hours';
+      const unit = plain(p.unit) ?? 'hours';
       if (unit !== 'minutes' && unit !== 'hours') throw BAD;
-      // the old node picks a random minute for hours, so no fixed time is known
-      const n = num(p.value, 2, 1);
-      return unit === 'hours' ? other(`Every ${plural(n, 'hour')}`) : every(n, 'minute');
+      // the old node picks a random minute for hours: every hour at 1, no known time above
+      return every(num(p.value, 2, 1), unit === 'hours' ? 'hour' : 'minute');
     }
     case 'custom':
       if (typeof p.cronExpression !== 'string' || p.cronExpression.trim() === '') throw BAD;
@@ -185,16 +190,17 @@ function oldCronItem(i: unknown): ScheduleRule {
 
 // The Interval node counts from activation, so only intervals up to an hour have known hours.
 function intervalNode(p: Record<string, unknown>): ScheduleRule {
-  const unit = p.unit ?? 'seconds';
+  const unit = plain(p.unit) ?? 'seconds';
   if (unit !== 'seconds' && unit !== 'minutes' && unit !== 'hours') throw BAD;
   return every(num(p.interval, 1, 1), unit.slice(0, -1) as 'second' | 'minute' | 'hour');
 }
 
+const reason = (e: unknown) => unreadable(e === EXPR ? EXPR : BAD);
 const guarded = (read: () => ScheduleRule): ScheduleRule => {
   try {
     return read();
   } catch (e) {
-    return unreadable(e === EXPR ? EXPR : BAD);
+    return reason(e);
   }
 };
 
@@ -203,15 +209,18 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 function rulesOf(n: TriggerNode): ScheduleRule[] {
   const p = isObj(n.parameters) ? n.parameters : {};
   if (n.type === 'n8n-nodes-base.scheduleTrigger') {
-    const rule = isObj(p.rule) ? p.rule : {};
-    if (p.rule !== undefined && !isObj(p.rule)) return [unreadable(BAD)];
-    if (rule.interval === undefined) return [guarded(() => scheduleInterval({}))];
-    if (!Array.isArray(rule.interval)) return [unreadable(BAD)];
-    return rule.interval.map((i) => guarded(() => scheduleInterval(i)));
+    if (plain(p.rule) !== undefined && !isObj(p.rule)) return [unreadable(BAD)];
+    const interval = isObj(p.rule) ? plain(p.rule.interval) : undefined;
+    if (interval === undefined) return [guarded(() => scheduleInterval({}))];
+    if (!Array.isArray(interval)) return [unreadable(BAD)];
+    return interval.map((i) => guarded(() => scheduleInterval(i)));
   }
   if (n.type === 'n8n-nodes-base.cron') {
-    const item = isObj(p.triggerTimes) ? p.triggerTimes.item : undefined;
-    return Array.isArray(item) ? item.map((i) => guarded(() => oldCronItem(i))) : [];
+    const times = plain(p.triggerTimes);
+    if (times !== undefined && times !== null && !isObj(times)) return [unreadable(BAD)];
+    const item = plain((times as Record<string, unknown> | undefined | null)?.item);
+    if (item === undefined || item === null) return [];
+    return Array.isArray(item) ? item.map((i) => guarded(() => oldCronItem(i))) : [unreadable(BAD)];
   }
   if (n.type === 'n8n-nodes-base.interval') return [guarded(() => intervalNode(p))];
   return [];
@@ -221,8 +230,8 @@ export function readScheduleRules(nodes: TriggerNode[]): ScheduleRule[] {
   return nodes.flatMap((n) => {
     try {
       return n?.disabled ? [] : rulesOf(n);
-    } catch {
-      return [unreadable(BAD)];
+    } catch (e) {
+      return [reason(e)];
     }
   });
 }

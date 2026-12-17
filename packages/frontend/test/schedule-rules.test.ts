@@ -80,6 +80,25 @@ const rows: [string, TriggerNode, object][] = [
   ['old cron unknown mode', oldCron({ mode: 'sometimes' }), unread(BAD)],
   ['interval {}', node(INTERVAL, {}), always('Every 1 second')],
   ['interval 3 hours', node(INTERVAL, { interval: 3, unit: 'hours' }), other('Every 3 hours')],
+  // fix round 1
+  ['minutes 60 is always', sched({ field: 'minutes', minutesInterval: 60 }), always('Every 60 minutes')],
+  ['minutes 61 is other', sched({ field: 'minutes', minutesInterval: 61 }), other('Every 61 minutes')],
+  ['seconds 3600 is always', sched({ field: 'seconds', secondsInterval: 3600 }), always('Every 3600 seconds')],
+  ['seconds 3601 is other', sched({ field: 'seconds', secondsInterval: 3601 }), other('Every 3601 seconds')],
+  ['field expression', sched({ field: '=x' }), unread(EXPR)],
+  ['rule expression', node(SCHEDULE, { rule: '={{ x }}' }), unread(EXPR)],
+  ['interval expression', node(SCHEDULE, { rule: { interval: '=x' } }), unread(EXPR)],
+  ['triggerAtDay expression', sched({ field: 'weeks', triggerAtDay: '=x' }), unread(EXPR)],
+  ['old cron mode expression', oldCron({ mode: '=x' }), unread(EXPR)],
+  ['old cron unit expression', oldCron({ mode: 'everyX', unit: '=x' }), unread(EXPR)],
+  ['interval unit expression', node(INTERVAL, { unit: '=x' }), unread(EXPR)],
+  ['triggerTimes expression', node(CRON, { triggerTimes: '=x' }), unread(EXPR)],
+  ['triggerTimes.item expression', node(CRON, { triggerTimes: { item: '=x' } }), unread(EXPR)],
+  ['old cron every 1 hour is always', oldCron({ mode: 'everyX', unit: 'hours', value: 1 }), always('Every 1 hour')],
+  ['old cron every 2 hours is other', oldCron({ mode: 'everyX', unit: 'hours', value: 2 }), other('Every 2 hours')],
+  ['null day is unreadable', sched({ field: 'weeks', triggerAtDay: [1, null] }), unread(BAD)],
+  ['undefined day is unreadable', sched({ field: 'weeks', triggerAtDay: [undefined] }), unread(BAD)],
+  ['triggerTimes.item not an array', node(CRON, { triggerTimes: { item: {} } }), unread(BAD)],
 ];
 
 describe('readScheduleRules', () => {
@@ -101,6 +120,7 @@ describe('readScheduleRules', () => {
     expect(readScheduleRules([node('n8n-nodes-base.webhook', {})])).toEqual([]);
     expect(readScheduleRules([node(CRON, {})])).toEqual([]);
     expect(readScheduleRules([node(CRON, { triggerTimes: { item: [] } })])).toEqual([]);
+    expect(readScheduleRules([node(SCHEDULE, { rule: { interval: [] } })])).toEqual([]);
   });
 
   it('never throws, whatever parameters holds', () => {
