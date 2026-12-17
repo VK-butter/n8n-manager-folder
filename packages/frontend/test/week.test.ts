@@ -84,7 +84,7 @@ describe('placeWeek: rules', () => {
     const wk = placeWeek([job([w('0 9 * * 1#5')])], NOW, BKK);
     expect(count(wk)).toBe(0);
     expect(wk.monthly).toHaveLength(1);
-    expect(wk.monthly[0]!.next).toBeInstanceOf(Date);
+    expect(wk.monthly[0]!.next!.toISOString()).toBe('2027-03-29T02:00:00.000Z');
   });
 });
 
@@ -145,6 +145,7 @@ describe('placeWeek: jobs', () => {
     const t = performance.now();
     const wk = placeWeek([j], NOW, BKK);
     expect(minutesInHour(j, wk, 0, 9)).toHaveLength(60);
+    expect(count(wk)).toBe(7);
     expect(performance.now() - t).toBeLessThan(1000);
   });
   it('300 daily jobs place in under 1 second', () => {
@@ -152,8 +153,59 @@ describe('placeWeek: jobs', () => {
     const t = performance.now();
     placeWeek(jobs, NOW, BKK);
     const ms = performance.now() - t;
-    console.log(`300 jobs placed in ${ms.toFixed(0)} ms`);
     expect(ms).toBeLessThan(1000);
+  });
+});
+
+describe('placeWeek: clock changes and reuse', () => {
+  const NY = 'America/New_York';
+  it('minutesInHour depends only on its arguments, also for a week placed later', () => {
+    const j = job([w('*/15 * 1-28 * *')]);
+    const w1 = placeWeek([j], NOW, BKK);
+    const w2 = placeWeek([j], new Date('2026-12-29T05:00:00Z'), BKK);
+    expect(count(w2)).toBe(96);
+    expect(minutesInHour(j, w2, 0, 9)).toEqual([0, 15, 30, 45]);
+    expect(count(w1)).toBe(0);
+  });
+  it('week start is the last Monday not after now, around a clock change', () => {
+    const a = placeWeek([], new Date('2026-11-02T04:30:00Z'), NY); // Sunday 23:30 EST
+    expect(a.start.toISOString()).toBe('2026-10-26T04:00:00.000Z');
+    const b = placeWeek([], new Date('2026-03-09T04:30:00Z'), NY); // Monday 00:30 EDT
+    expect(b.start.toISOString()).toBe('2026-03-09T04:00:00.000Z');
+  });
+  it('autumn week: daily 23:30 job is in 7 cells with minutes [30]', () => {
+    const j = job([w('0 30 23 * * *')], NY);
+    const wk = placeWeek([j], new Date('2026-10-28T12:00:00Z'), NY);
+    expect(wk.hours).toHaveLength(169);
+    expect(filled(wk)).toEqual([0, 1, 2, 3, 4, 5, 6].map((d) => [d, 23]));
+    expect(minutesInHour(j, wk, 6, 23)).toEqual([30]);
+  });
+  it('autumn week: the repeated 01:00 hour is covered', () => {
+    const j = job([w('0 20 1 * * 0')], NY);
+    const wk = placeWeek([j], new Date('2026-10-28T12:00:00Z'), NY);
+    expect(filled(wk)).toEqual([[6, 1]]);
+    expect(minutesInHour(j, wk, 6, 1)).toEqual([20]);
+  });
+  it('spring week: no extra run on Sunday from next Monday', () => {
+    const j = job([w('0 30 0 * * *')], NY);
+    const wk = placeWeek([j], new Date('2026-03-04T12:00:00Z'), NY);
+    expect(wk.hours).toHaveLength(167);
+    expect(filled(wk)).toEqual([0, 1, 2, 3, 4, 5, 6].map((d) => [d, 0]));
+  });
+  it('a Sunday 23:59 job lands on Sunday hour 23', () => {
+    expect(filled(placeWeek([job([w('0 59 23 * * 0')])], NOW, BKK))).toEqual([[6, 23]]);
+  });
+  it('a monthly rule that runs every hour is in always and in monthly with its next run', () => {
+    const wk = placeWeek([job([m('0 0 * * * *')])], NOW, BKK);
+    expect(wk.always).toHaveLength(1);
+    expect(wk.monthly).toHaveLength(1);
+    expect(wk.monthly[0]!.next).toBeInstanceOf(Date);
+  });
+  it('300 dense jobs with one cron place in under 1 second', () => {
+    const jobs = Array.from({ length: 300 }, (_, i) => job([w('*/5 0-22 * * *')], BKK, `j${i}`));
+    const t = performance.now();
+    placeWeek(jobs, NOW, BKK);
+    expect(performance.now() - t).toBeLessThan(1000);
   });
 });
 
