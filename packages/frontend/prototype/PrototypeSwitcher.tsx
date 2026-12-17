@@ -7,7 +7,7 @@ import {
   TerminalIcon,
 } from './Icons.js';
 
-export type VariantKey = 'A' | 'B' | 'C';
+export type VariantKey = 'A' | 'B' | 'C' | 'I';
 
 export interface VariantMeta {
   key: VariantKey;

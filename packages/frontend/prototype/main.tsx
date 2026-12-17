@@ -1,6 +1,6 @@
 // PROTOTYPE: Three radically different layouts for Actopus Command Hub inside n8n's #content slot, switchable via ?variant=A|B|C.
 import { render } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'preact/hooks';
 import {
   INITIAL_DASHBOARD_LINKS,
   INITIAL_TRIGGERS,
@@ -13,9 +13,13 @@ import { PrototypeSwitcher, type VariantKey, type VariantMeta } from './Prototyp
 import { VariantA } from './VariantA.js';
 import { VariantB } from './VariantB.js';
 import { VariantC } from './VariantC.js';
+import { VariantI } from './VariantI.js';
 import './prototype.css';
 
+// A-C were the first round, kept for comparison. D-H were rejected and removed.
 const VARIANTS: VariantMeta[] = [
+  // Agreed with the user: C's week grid first, B's lanes on click, ASCII in the free hours, one calm accent.
+  { key: 'I', label: 'Week grid' },
   { key: 'A', label: '3-Tab Command Hub' },
   { key: 'B', label: '24h Swimlane & Inspector' },
   { key: 'C', label: '7×24 Ops Matrix & Dock' },
@@ -23,8 +27,7 @@ const VARIANTS: VariantMeta[] = [
 
 function readVariantFromUrl(): VariantKey {
   const raw = new URLSearchParams(window.location.search).get('variant')?.toUpperCase();
-  if (raw === 'B' || raw === 'C') return raw;
-  return 'A';
+  return VARIANTS.find((v) => v.key === raw)?.key ?? 'I';
 }
 
 function readThemeFromUrl(): 'dark' | 'light' {
@@ -40,7 +43,8 @@ function PrototypeApp() {
   const [dashboards, setDashboards] = useState<ProtoDashboardLink[]>(INITIAL_DASHBOARD_LINKS);
   const [toast, setToast] = useState<string | null>(null);
 
-  useEffect(() => {
+  // Layout effect: the ASCII canvas reads theme colours in its own effect, so the attribute must be set first.
+  useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
@@ -115,10 +119,11 @@ function PrototypeApp() {
 
   return (
     <>
-      <N8nShellFrame>
+      <N8nShellFrame plain={variant === 'I'}>
         {variant === 'A' && <VariantA {...sharedProps} />}
         {variant === 'B' && <VariantB {...sharedProps} />}
         {variant === 'C' && <VariantC {...sharedProps} />}
+        {variant === 'I' && <VariantI {...sharedProps} />}
       </N8nShellFrame>
 
       {toast && <div class="proto-toast">{toast}</div>}

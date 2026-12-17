@@ -11,11 +11,13 @@ import { SIDEBAR_FOLDERS } from './mock-data.js';
 
 interface N8nShellFrameProps {
   children: ComponentChildren;
+  /** Amended ADR-0004: folders live in the mascot's modal, so the sidebar has no folder tree. */
+  plain?: boolean;
 }
 
-export function N8nShellFrame({ children }: N8nShellFrameProps) {
+export function N8nShellFrame({ children, plain }: N8nShellFrameProps) {
   return (
-    <div class="n8n-shell">
+    <div class={`n8n-shell ${plain ? 'is-plain' : ''}`}>
       <aside class="n8n-sidebar" aria-label="n8n Sidebar Simulation">
         <div class="n8n-brand-row">
           <div class="n8n-logo-pill">n8n</div>
@@ -35,9 +37,15 @@ export function N8nShellFrame({ children }: N8nShellFrameProps) {
             <KeyIcon size={15} />
             <span>Credentials</span>
           </div>
+          {plain && (
+            <div class="n8n-nav-item is-active">
+              <ActopusMark size={15} />
+              <span>Command Hub</span>
+            </div>
+          )}
         </nav>
 
-        <div class="actopus-sidebar-block">
+        {!plain && <div class="actopus-sidebar-block">
           <div class="actopus-sidebar-head">
             <span class="actopus-brand-inline">
               <ActopusMark size={16} />
@@ -59,11 +67,11 @@ export function N8nShellFrame({ children }: N8nShellFrameProps) {
               <span class="nav-count">{folder.count}</span>
             </div>
           ))}
-        </div>
+        </div>}
 
         <div class="n8n-sidebar-foot">
           <span>v2.52 · Community</span>
-          <span>12 flows</span>
+          {!plain && <span>12 flows</span>}
         </div>
       </aside>
 

@@ -5,6 +5,10 @@ interface AsciiGlyphCanvasProps {
   theme: 'dark' | 'light';
   highlightColumnRatio?: number | null;
   class?: string;
+  /** Fit exactly this many glyphs [across, down] instead of one per 18px. */
+  glyphs?: [number, number];
+  /** Multiplies the opacity. */
+  strength?: number;
 }
 
 interface TrailImpulse {
@@ -22,6 +26,8 @@ export function AsciiGlyphCanvas({
   theme,
   highlightColumnRatio = null,
   class: className = '',
+  glyphs,
+  strength = 1,
 }: AsciiGlyphCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const highlightRef = useRef<number | null>(highlightColumnRatio);
@@ -98,16 +104,18 @@ export function AsciiGlyphCanvas({
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      const cols = Math.ceil(width / CELL);
-      const rows = Math.ceil(height / CELL);
+      const cols = glyphs?.[0] ?? Math.ceil(width / CELL);
+      const rows = glyphs?.[1] ?? Math.ceil(height / CELL);
+      const cellW = glyphs ? width / cols : CELL;
+      const cellH = glyphs ? height / rows : CELL;
       const phase = reducedMotion ? 0 : now * 0.00085;
       const hlRatio = highlightRef.current;
       const hlX = hlRatio !== null && hlRatio !== undefined ? hlRatio * width : null;
 
       for (let r = 0; r < rows; r += 1) {
-        const cy = r * CELL + CELL * 0.5;
+        const cy = (r + 0.5) * cellH;
         for (let c = 0; c < cols; c += 1) {
-          const cx = c * CELL + CELL * 0.5;
+          const cx = (c + 0.5) * cellW;
 
           // Gentle ambient wave field
           const wave =
@@ -146,10 +154,10 @@ export function AsciiGlyphCanvas({
           if (ch === ' ') continue;
 
           if (energy > 0.14) {
-            const alpha = Math.min(0.52, 0.14 + energy * 0.38);
+            const alpha = Math.min(0.95, strength * Math.min(0.52, 0.14 + energy * 0.38));
             ctx.fillStyle = `rgba(${accentRgb}, ${alpha.toFixed(3)})`;
           } else {
-            const alpha = theme === 'dark' ? 0.08 + ambient * 0.055 : 0.065 + ambient * 0.05;
+            const alpha = strength * (theme === 'dark' ? 0.08 + ambient * 0.055 : 0.065 + ambient * 0.05);
             ctx.fillStyle = `rgba(${baseRgb}, ${alpha.toFixed(3)})`;
           }
 

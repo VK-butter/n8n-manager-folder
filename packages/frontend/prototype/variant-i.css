@@ -1,0 +1,238 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400..600&family=Noto+Sans+Thai:wght@400..600&display=swap');
+
+/* Neutral greys, one coral. Coral means: how busy, what runs, where you are. Folder dots are the only other hue, except on the dashboard cards. */
+.vi-root {
+  color-scheme: dark;
+  --bg: #17181c;
+  --raise: #202127;
+  --line: #2a2b32;
+  --line-2: #3d3f49;
+  --ink: #eceef2;
+  --ink-2: #a9acb6;
+  --accent: #ff6d5a;
+  --on-strong: #210b07;
+  --ascii-base-rgb: 226, 230, 242;
+  --ascii-accent-rgb: 255, 109, 90;
+  --f1: #60a5fa; --f2: #fbbf24; --f3: #a78bfa; --f4: #34d399; --f5: #f472b6; --f6: #22d3ee;
+
+  container-type: inline-size;
+  min-height: 100vh;
+  margin-bottom: -68px;
+  padding-bottom: 110px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 14px/1.45 'Inter', 'Noto Sans Thai', 'Leelawadee UI', system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme='light'] .vi-root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --raise: #f3f4f6;
+  --line: #e6e7eb;
+  --line-2: #c3c6cf;
+  --ink: #1b1c21;
+  --ink-2: #5b5f6b;
+  --ascii-base-rgb: 30, 34, 48;
+  --ascii-accent-rgb: 214, 58, 36;
+  --f1: #2f7de1; --f2: #d08a00; --f3: #7c5ce0; --f4: #0f9f6e; --f5: #d9468f; --f6: #0e94ab;
+}
+.vi-root :is(h1, h2, p, ul) { margin: 0; padding: 0; list-style: none; }
+.vi-root :is(button, input, select) { font: inherit; color: inherit; }
+.vi-root button { cursor: pointer; }
+.vi-root small { font-size: 13px; color: var(--ink-2); }
+.vi-root strong { font-weight: 500; }
+.vi-root :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* Top bar */
+.vi-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 28px;
+  padding: 18px 40px 0;
+  border-bottom: 1px solid var(--line);
+}
+.vi-root h1 { align-self: flex-end; padding-bottom: 12px; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.vi-tabs { display: flex; gap: 22px; align-self: flex-end; }
+.vi-root .vi-tabs button {
+  margin-bottom: -1px;
+  padding: 8px 0 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--ink-2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.vi-root .vi-tabs button:hover { color: var(--ink); }
+.vi-root .vi-tabs [aria-selected='true'] { color: var(--ink); border-color: var(--accent); }
+.vi-filters { display: flex; gap: 10px; margin-left: auto; padding-bottom: 14px; }
+.vi-root :is(select, input) {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--bg);
+}
+.vi-root input::placeholder { color: var(--ink-2); opacity: 1; }
+.vi-search { position: relative; display: flex; align-items: center; color: var(--ink-2); }
+.vi-search svg { position: absolute; left: 11px; pointer-events: none; }
+.vi-root .vi-search input { width: 220px; padding-left: 34px; color: var(--ink); }
+
+.vi-panel { max-width: 1400px; margin: 0 auto; padding: 0 40px; }
+.vi-bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 36px; margin: 24px 0 16px; color: var(--ink-2); }
+.vi-root .vi-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: none;
+  color: var(--ink);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.vi-root .vi-btn:hover { background: var(--raise); }
+.vi-root .vi-btn.is-solid { height: 36px; border-color: var(--ink); background: var(--ink); color: var(--bg); }
+.vi-legend { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.vi-legend i { width: 16px; height: 12px; border-radius: 3px; }
+.vi-legend i:first-of-type { margin-left: 6px; }
+.vi-legend i:last-of-type { margin-right: 6px; }
+
+/* Week grid: free hours are holes onto one ASCII field, busy hours sit on top of it */
+.vi-week { display: grid; grid-template: auto 1fr / 48px minmax(0, 1fr); }
+.vi-hours, .vi-row { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 3px; }
+.vi-hours { grid-column: 2; padding-bottom: 8px; text-align: center; }
+.vi-days { display: grid; grid-auto-rows: 38px; gap: 3px; align-items: center; }
+.vi-hours, .vi-days { font-size: 13px; color: var(--ink-2); }
+.vi-week .is-pointed { color: var(--ink); }
+.vi-hours .is-now, .vi-days .is-now { color: var(--ink); font-weight: 600; }
+.vi-field { position: relative; display: grid; grid-auto-rows: 38px; gap: 3px; }
+.vi-root .vi-cell {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-weight: 500;
+}
+.vi-root .vi-l0:hover { box-shadow: inset 0 0 0 1px var(--line-2); }
+.vi-root .vi-l1 { background: color-mix(in oklab, var(--accent) 17%, var(--bg)); }
+.vi-root .vi-l2 { background: color-mix(in oklab, var(--accent) 32%, var(--bg)); }
+.vi-root .vi-l3 { background: color-mix(in oklab, var(--accent) 49%, var(--bg)); }
+.vi-root .vi-l4 { background: color-mix(in oklab, var(--accent) 80%, var(--bg)); color: var(--on-strong); }
+.vi-root .vi-l5 { background: var(--accent); color: var(--on-strong); font-weight: 600; }
+.vi-cell:not(.vi-l0):hover { filter: brightness(1.12); }
+.vi-cell.is-now::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  border-radius: 0 0 4px 4px;
+  background: var(--ink);
+}
+.vi-root .vi-cell[aria-selected='true'] { z-index: 1; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
+
+/* The picked hour: one lane per workflow */
+.vi-detail { margin-top: 36px; }
+.vi-detail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; }
+.vi-root h2 { font-size: 16px; font-weight: 600; }
+.vi-root h2 span { margin-left: 10px; font-size: 14px; font-weight: 400; color: var(--ink-2); }
+.vi-detail-head p { color: var(--ink-2); }
+.vi-lanes { margin-top: 12px; }
+.vi-lane {
+  display: grid;
+  grid-template-columns: minmax(200px, 290px) minmax(0, 1fr) 34px 64px;
+  align-items: center;
+  gap: 0 20px;
+  min-height: 54px;
+  border-bottom: 1px solid var(--line);
+}
+.vi-scale { min-height: 28px; color: var(--ink-2); font-size: 13px; }
+.vi-name { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.vi-name > span { display: grid; min-width: 0; }
+.vi-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vi-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--folder, var(--ink-2)); }
+.vi-f1 { --folder: var(--f1); } .vi-f2 { --folder: var(--f2); } .vi-f3 { --folder: var(--f3); }
+.vi-f4 { --folder: var(--f4); } .vi-f5 { --folder: var(--f5); } .vi-f6 { --folder: var(--f6); }
+.vi-track {
+  position: relative;
+  align-self: stretch;
+  margin-right: 52px; /* room for the label of a run at :59 */
+  background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 25%);
+}
+.vi-scale .vi-track { background: none; }
+.vi-scale .vi-track > * { position: absolute; top: 4px; }
+.vi-scale b { color: var(--ink); font-weight: 500; transform: translateX(-50%); }
+.vi-run { position: absolute; top: 50%; display: flex; align-items: center; gap: 8px; transform: translate(-5px, -50%); background: var(--bg); font-weight: 500; }
+.vi-run::before { content: ''; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); }
+.vi-nowline { position: absolute; inset: 0 auto -1px; width: 1px; background: var(--ink-2); }
+.is-off :is(strong, .vi-run, b), .vi-root .is-off .vi-link { color: var(--ink-2); font-weight: 400; }
+.is-off .vi-run::before { background: none; box-shadow: inset 0 0 0 2px var(--line-2); }
+.vi-root .vi-empty { padding: 22px 0; color: var(--ink-2); }
+.vi-root .vi-none { padding-top: 48px; }
+
+.vi-root .vi-switch { position: relative; width: 34px; height: 20px; padding: 0; border: 0; border-radius: 10px; background: var(--line-2); transition: background 0.15s; }
+.vi-switch span { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); transition: transform 0.15s; }
+.vi-root .vi-switch[aria-checked='true'] { background: var(--ink); }
+.vi-switch[aria-checked='true'] span { transform: translateX(14px); }
+
+/* Quiet lists under the main content */
+.vi-always { margin-top: 44px; }
+.vi-root .vi-always ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 40px; margin-top: 8px; }
+.vi-always li { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.vi-always small { margin-left: auto; white-space: nowrap; }
+.vi-root .vi-link { overflow: hidden; padding: 0; border: 0; background: none; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.vi-root .vi-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Forms and webhooks */
+.vi-seg { display: flex; flex: none; padding: 3px; border-radius: 9px; background: var(--raise); }
+.vi-root .vi-seg button { height: 30px; padding: 0 16px; border: 0; border-radius: 6px; background: none; color: var(--ink-2); font-weight: 500; }
+.vi-root .vi-seg [aria-pressed='true'] { background: var(--ink); color: var(--bg); }
+.vi-endpoints .vi-bar { justify-content: flex-start; }
+.vi-urls li { display: grid; grid-template-columns: minmax(200px, 320px) minmax(0, 1fr) 116px 64px; align-items: center; gap: 0 20px; min-height: 62px; border-bottom: 1px solid var(--line); }
+.vi-url { display: flex; justify-self: start; max-width: 100%; min-width: 0; padding: 6px 10px; border: 1px solid transparent; border-radius: 6px; user-select: all; }
+.vi-url span { min-width: 0; overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+.vi-url b { font-weight: 500; white-space: nowrap; }
+.is-test .vi-url, .vi-root .is-test .vi-copy { border: 1px dashed var(--ink-2); }
+
+/* Dashboards: the one playful place. Flat poster cards, each with its own colours, same in both themes */
+.vi-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 18px; }
+.vi-card { position: relative; border-radius: 20px; }
+.vi-root .vi-card-open { position: relative; display: flex; flex-direction: column; overflow: hidden; width: 100%; height: 180px; padding: 16px 18px; border: 0; border-radius: inherit; background: none; color: inherit; text-align: left; }
+.vi-card-open :is(strong, small) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.vi-root .vi-card-open strong { font-size: 17px; font-weight: 600; }
+.vi-root .vi-card-open small { color: inherit; -webkit-line-clamp: 2; }
+.vi-card-open svg { position: absolute; right: 12px; bottom: -14px; width: 116px; height: 116px; transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); transform-origin: 50% 100%; }
+.vi-card-open:is(:hover, :focus-visible) svg { transform: scale(1.1); }
+.vi-card-tools { position: absolute; bottom: 12px; left: 12px; display: flex; gap: 4px; }
+.vi-root .vi-card-tools button { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 0 9px; border: 0; border-radius: 16px; background: #19191c; color: #fff; font-size: 13px; font-weight: 500; }
+.vi-root .vi-card-tools button:hover { background: #3a3a40; }
+.vi-card-tools button:not([aria-pressed='true']) { opacity: 0; }
+.vi-card:is(:hover, :focus-within) .vi-card-tools button { opacity: 1; }
+@media (hover: none) { .vi-card-tools button:not([aria-pressed='true']) { opacity: 1; } }
+.vi-add { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; margin-bottom: 24px; }
+.vi-add label { display: grid; flex: 1 1 220px; gap: 6px; max-width: 360px; font-weight: 500; }
+
+@container (max-width: 980px) {
+  .vi-top, .vi-panel { padding-inline: 24px; }
+  .vi-root .vi-search input { width: 150px; }
+  .vi-lane { grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) 34px 64px; gap: 0 14px; }
+  .vi-urls li { grid-template-columns: minmax(150px, 230px) minmax(0, 1fr) 112px 64px; gap: 0 12px; }
+  .vi-url span { display: none; }
+}
+@container (max-width: 780px) {
+  .vi-root h1 { display: none; }
+  .vi-filters { order: -1; flex-basis: 100%; margin-left: 0; padding-bottom: 0; }
+  .vi-week { grid-template-columns: 38px minmax(0, 1fr); }
+  .vi-hours, .vi-row, .vi-field, .vi-days { gap: 2px; }
+  .vi-hours span:nth-child(even), .vi-scale b { visibility: hidden; }
+  .vi-hours, .vi-root .vi-cell { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vi-root * { transition: none !important; }
+}
