@@ -20,7 +20,7 @@ import {
 import { collectFolderSubtreeIds } from '../src/domain/folder-paths.js';
 import type { WorkflowDependenciesMap } from '../src/domain/relation-graph.js';
 import type { N8nTag, WorkflowSummary } from '../src/domain/workflows.js';
-import type { ViewPreferences } from '../src/host/prefs.js';
+import { DEFAULT_PREFS, type ViewPreferences } from '../src/host/prefs.js';
 
 function createHarness(opts?: {
   folders?: ManagedFolder[];
@@ -43,19 +43,15 @@ function createHarness(opts?: {
   const deps: WorkflowDependenciesMap = { ...(opts?.deps ?? {}) };
 
   let storedPrefs: ViewPreferences = {
-    expandedFolderIds: [],
-    collapsedSections: [],
-    stageMode: 'auto',
-    showArchived: false,
-    sortBy: 'updatedAt',
-    dismissedFallbackVersions: [],
+    ...DEFAULT_PREFS,
+    columnWidths: { ...DEFAULT_PREFS.columnWidths },
     ...opts?.initialPrefs,
   };
 
   const prefsStorage: PrefsPort = {
-    load: () => ({ ...storedPrefs }),
+    load: () => ({ ...storedPrefs, columnWidths: { ...storedPrefs.columnWidths } }),
     save: (next) => {
-      storedPrefs = { ...next };
+      storedPrefs = { ...next, columnWidths: { ...next.columnWidths } };
     },
   };
 
@@ -231,7 +227,7 @@ function createHarness(opts?: {
     onModalOpenChange,
   });
 
-  return { controller, folderService, n8nHost, navigateTo, onModalOpenChange };
+  return { controller, folderService, n8nHost, prefsStorage, navigateTo, onModalOpenChange };
 }
 
 describe('FolderModalController', () => {
@@ -694,5 +690,93 @@ describe('FolderModalController & folder-paths (#22)', () => {
     const assignCallsBefore = vi.mocked(folderService.assignWorkflow).mock.calls.length;
     await controller.duplicateWorkflow('w-unassigned');
     expect(vi.mocked(folderService.assignWorkflow).mock.calls.length).toBe(assignCallsBefore);
+  });
+});
+
+describe('FolderModalController resize preferences (#21)', () => {
+  it('defensively normalizes legacy partial preferences from prefsStorage.load()', () => {
+    const legacyLoad = vi.fn(
+      () =>
+        ({
+          expandedFolderIds: ['f-1'],
+          collapsedSections: [],
+          stageMode: 'auto',
+          showArchived: false,
+          sortBy: 'updatedAt',
+          dismissedFallbackVersions: [],
+        }) as unknown as ViewPreferences,
+    );
+    const save = vi.fn();
+    const { folderService, n8nHost } = createHarness();
+
+    const controller = new FolderModalController({
+      folderService,
+      n8nHost,
+      prefsStorage: { load: legacyLoad, save },
+    });
+
+    expect(controller.getSnapshot().prefs.sidebarWidth).toBe(262);
+    expect(controller.getSnapshot().prefs.columnWidths).toEqual({});
+    expect(controller.getSnapshot().prefs.expandedFolderIds).toEqual(['f-1']);
+  });
+
+  it('clamps and persists sidebarWidth via setSidebarWidth/resetSidebarWidth without calling FolderServicePort', () => {
+    const { controller, folderService, prefsStorage } = createHarness();
+    const saveSpy = vi.spyOn(prefsStorage, 'save');
+    const listener = vi.fn();
+    controller.subscribe(listener);
+
+    controller.setSidebarWidth(120);
+    expect(controller.getSnapshot().prefs.sidebarWidth).toBe(200);
+    expect(saveSpy).toHaveBeenLastCalledWith(expect.objectContaining({ sidebarWidth: 200 }));
+
+    controller.setSidebarWidth(540.4);
+    expect(controller.getSnapshot().prefs.sidebarWidth).toBe(480);
+
+    controller.setSidebarWidth(332.6);
+    expect(controller.getSnapshot().prefs.sidebarWidth).toBe(333);
+
+    controller.resetSidebarWidth();
+    expect(controller.getSnapshot().prefs.sidebarWidth).toBe(262);
+    expect(saveSpy).toHaveBeenLastCalledWith(expect.objectContaining({ sidebarWidth: 262 }));
+    expect(listener).toHaveBeenCalledTimes(4);
+
+    for (const fn of Object.values(folderService)) {
+      expect(fn).not.toHaveBeenCalled();
+    }
+  });
+
+  it('clamps and persists columnWidths via setColumnWidth/resetColumnWidth without calling FolderServicePort', () => {
+    const { controller, folderService, prefsStorage } = createHarness();
+    const saveSpy = vi.spyOn(prefsStorage, 'save');
+
+    controller.setColumnWidth('workflow', 90);
+    expect(controller.getSnapshot().prefs.columnWidths).toEqual({ workflow: 150 });
+
+    controller.setColumnWidth('tags', 240.6);
+    expect(controller.getSnapshot().prefs.columnWidths).toEqual({ workflow: 150, tags: 241 });
+
+    controller.setColumnWidth('actions', 500);
+    expect(controller.getSnapshot().prefs.columnWidths).toEqual({
+      workflow: 150,
+      tags: 241,
+      actions: 240,
+    });
+    expect(saveSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        columnWidths: { workflow: 150, tags: 241, actions: 240 },
+      }),
+    );
+
+    controller.resetColumnWidth('tags');
+    expect(controller.getSnapshot().prefs.columnWidths).toEqual({
+      workflow: 150,
+      actions: 240,
+    });
+    expect('tags' in controller.getSnapshot().prefs.columnWidths).toBe(false);
+
+    for (const fn of Object.values(folderService)) {
+      expect(fn).not.toHaveBeenCalled();
+    }
   });
 });

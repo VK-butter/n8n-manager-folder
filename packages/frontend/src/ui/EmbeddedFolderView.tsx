@@ -1,9 +1,10 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   WORKFLOW_DRAG_MIME,
   type FolderModalController,
   type FolderModalSnapshot,
 } from '../domain/folder-modal-controller.js';
+import { DEFAULT_COLUMN_WIDTHS, type ResizableColumnKey } from '../host/prefs.js';
 import {
   Archive,
   ArchiveRestore,
@@ -25,6 +26,19 @@ import {
 } from './Icons.js';
 import { IsometricRelationMap } from './IsometricRelationMap.js';
 
+const RESIZABLE_COLUMNS: ReadonlyArray<{
+  key: ResizableColumnKey;
+  label: string;
+  alignRight?: boolean;
+}> = [
+  { key: 'workflow', label: 'Workflow' },
+  { key: 'relations', label: 'Relations' },
+  { key: 'tags', label: 'Tags' },
+  { key: 'folder', label: 'Folder' },
+  { key: 'status', label: 'Status' },
+  { key: 'actions', label: 'Actions', alignRight: true },
+];
+
 export function EmbeddedFolderView({
   snapshot,
   controller,
@@ -34,6 +48,60 @@ export function EmbeddedFolderView({
 }) {
   const [renamingWfId, setRenamingWfId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
+  const [draggingCol, setDraggingCol] = useState<ResizableColumnKey | null>(null);
+  const colDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => {
+    colDragCleanupRef.current?.();
+    colDragCleanupRef.current = null;
+  }, []);
+
+  const cw = snapshot.prefs.columnWidths;
+  const tableCols = [
+    '20px',
+    cw.workflow != null ? `${cw.workflow}px` : 'minmax(260px, 1fr)',
+    `${cw.relations ?? DEFAULT_COLUMN_WIDTHS.relations}px`,
+    `${cw.tags ?? DEFAULT_COLUMN_WIDTHS.tags}px`,
+    `${cw.folder ?? DEFAULT_COLUMN_WIDTHS.folder}px`,
+    `${cw.status ?? DEFAULT_COLUMN_WIDTHS.status}px`,
+    `${cw.actions ?? DEFAULT_COLUMN_WIDTHS.actions}px`,
+  ].join(' ');
+
+  const startColumnResize = (e: PointerEvent, col: ResizableColumnKey) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    colDragCleanupRef.current?.();
+
+    const colEl = (e.currentTarget as HTMLElement | null)?.parentElement;
+    const measured = colEl ? Math.round(colEl.getBoundingClientRect().width) : 0;
+    const startWidth = measured > 0 ? measured : (cw[col] ?? DEFAULT_COLUMN_WIDTHS[col]);
+    const startX = e.clientX;
+    setDraggingCol(col);
+
+    const onMove = (moveEvent: PointerEvent) => {
+      controller.setColumnWidth(col, startWidth + (moveEvent.clientX - startX));
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      if (colDragCleanupRef.current === cleanup) {
+        colDragCleanupRef.current = null;
+      }
+    };
+
+    const onEnd = () => {
+      cleanup();
+      setDraggingCol(null);
+    };
+
+    colDragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  };
 
   const {
     activeSmartGroup,
@@ -255,18 +323,37 @@ export function EmbeddedFolderView({
 
       {/* Scannable Workflow List (visible in Split and List modes) */}
       {resolvedStageMode !== 'map' && (
-        <div class="fm-list-section">
-          <div class="fm-list-header">
-            <span></span>
-            <span>Workflow</span>
-            <span>Relations</span>
-            <span>Tags</span>
-            <span>Folder</span>
-            <span>Status</span>
-            <span style={{ textAlign: 'right' }}>Actions</span>
-          </div>
+        <div
+          class="fm-list-section"
+          style={{ '--fm-table-cols': tableCols } as Record<string, string>}
+        >
+          <div class="fm-list-scroll">
+            <div class="fm-list-header">
+              <span></span>
+              {RESIZABLE_COLUMNS.map((col) => (
+                <div
+                  key={col.key}
+                  class={`fm-list-col-head ${col.alignRight ? 'is-right' : ''}`}
+                >
+                  <span>{col.label}</span>
+                  <div
+                    class={`fm-col-resizer ${draggingCol === col.key ? 'is-dragging' : ''}`}
+                    data-testid={`fm-col-resizer-${col.key}`}
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={`Resize ${col.label} column`}
+                    title={`Drag to resize ${col.label} column (double-click to reset)`}
+                    onPointerDown={(e) => startColumnResize(e, col.key)}
+                    onDblClick={(e) => {
+                      e.stopPropagation();
+                      controller.resetColumnWidth(col.key);
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
 
-          <div class="fm-table-card">
+            <div class="fm-table-card">
             {visibleWorkflows.length === 0 ? (
               <div class="fm-empty">
                 No workflows match this view yet. Drag workflows onto a folder or click{' '}
@@ -336,6 +423,7 @@ export function EmbeddedFolderView({
                           type="button"
                           class="fm-wf-link"
                           data-testid={`fm-open-wf-${wf.name}`}
+                          title={wf.name}
                           onClick={(e) => {
                             e.stopPropagation();
                             controller.openWorkflow(wf.id);
@@ -491,6 +579,7 @@ export function EmbeddedFolderView({
                 );
               })
             )}
+            </div>
           </div>
         </div>
       )}

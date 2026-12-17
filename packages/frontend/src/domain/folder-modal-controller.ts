@@ -13,7 +13,18 @@ import type {
   UpdateSmartGroupInput,
   WorkflowAssignment,
 } from '@n8n-fm/shared';
-import type { ActiveFolderView, SidebarSectionId, StageViewMode, ViewPreferences } from '../host/prefs.js';
+import {
+  DEFAULT_PREFS,
+  DEFAULT_SIDEBAR_WIDTH,
+  clampColumnWidth,
+  clampSidebarWidth,
+  type ActiveFolderView,
+  type ColumnWidths,
+  type ResizableColumnKey,
+  type SidebarSectionId,
+  type StageViewMode,
+  type ViewPreferences,
+} from '../host/prefs.js';
 import { buildFolderPathLabel, collectFolderSubtreeIds, getFolderAncestors } from './folder-paths.js';
 import { buildFolderRelationGraph, type RelationGraphResult, type WorkflowDependenciesMap } from './relation-graph.js';
 import { BUILTIN_SMART_GROUPS, deriveWorkflowPrefillFromRule, evaluateSmartGroup } from './smart-group-eval.js';
@@ -394,7 +405,15 @@ export class FolderModalController {
       pendingDeleteWorkflowId: null,
       modalOpen: false,
       mascotFallback: false,
-      prefs: opts.prefsStorage.load(),
+      prefs: (() => {
+        const loaded = opts.prefsStorage.load();
+        return {
+          ...DEFAULT_PREFS,
+          ...loaded,
+          sidebarWidth: clampSidebarWidth(loaded.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH),
+          columnWidths: loaded.columnWidths ? { ...loaded.columnWidths } : {},
+        };
+      })(),
       modal: { kind: 'none' },
       loadError: null,
     };
@@ -500,6 +519,30 @@ export class FolderModalController {
     if (set.has(section)) set.delete(section);
     else set.add(section);
     this.commit({ prefs: this.updatePrefs({ collapsedSections: Array.from(set) }) });
+  }
+
+  setSidebarWidth(width: number): void {
+    const nextWidth = clampSidebarWidth(width);
+    this.commit({ prefs: this.updatePrefs({ sidebarWidth: nextWidth }) });
+  }
+
+  resetSidebarWidth(): void {
+    this.commit({ prefs: this.updatePrefs({ sidebarWidth: DEFAULT_SIDEBAR_WIDTH }) });
+  }
+
+  setColumnWidth(column: ResizableColumnKey, width: number): void {
+    const nextWidth = clampColumnWidth(column, width);
+    const columnWidths: ColumnWidths = {
+      ...this.raw.prefs.columnWidths,
+      [column]: nextWidth,
+    };
+    this.commit({ prefs: this.updatePrefs({ columnWidths }) });
+  }
+
+  resetColumnWidth(column: ResizableColumnKey): void {
+    const columnWidths: ColumnWidths = { ...this.raw.prefs.columnWidths };
+    delete columnWidths[column];
+    this.commit({ prefs: this.updatePrefs({ columnWidths }) });
   }
 
   openHub(): void {

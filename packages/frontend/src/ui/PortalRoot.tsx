@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { FolderModalController, FolderModalSnapshot } from '../domain/folder-modal-controller.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import { BulkOrganizerModal } from './BulkOrganizerModal.js';
@@ -133,6 +133,46 @@ function TagsEditorModal({
 
 export function PortalRoot({ snapshot, controller }: PortalRootProps) {
   const { modal } = snapshot;
+  const [draggingSidebar, setDraggingSidebar] = useState(false);
+  const sidebarDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => {
+    sidebarDragCleanupRef.current?.();
+    sidebarDragCleanupRef.current = null;
+  }, []);
+
+  const startSidebarResize = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    sidebarDragCleanupRef.current?.();
+
+    const startX = e.clientX;
+    const startWidth = snapshot.prefs.sidebarWidth;
+    setDraggingSidebar(true);
+
+    const onMove = (moveEvent: PointerEvent) => {
+      controller.setSidebarWidth(startWidth + (moveEvent.clientX - startX));
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      if (sidebarDragCleanupRef.current === cleanup) {
+        sidebarDragCleanupRef.current = null;
+      }
+    };
+
+    const onEnd = () => {
+      cleanup();
+      setDraggingSidebar(false);
+    };
+
+    sidebarDragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  };
 
   return (
     <>
@@ -161,9 +201,23 @@ export function PortalRoot({ snapshot, controller }: PortalRootProps) {
             aria-modal="true"
             aria-label="Actopus Folder Manager"
             data-testid="fm-hub-modal"
+            style={{ '--fm-sidebar-width': `${snapshot.prefs.sidebarWidth}px` } as Record<string, string>}
             onClick={(e) => e.stopPropagation()}
           >
             <SidebarTree snapshot={snapshot} controller={controller} />
+            <div
+              class={`fm-sidebar-resizer ${draggingSidebar ? 'is-dragging' : ''}`}
+              data-testid="fm-sidebar-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize sidebar"
+              title="Drag to resize sidebar (double-click to reset)"
+              onPointerDown={startSidebarResize}
+              onDblClick={(e) => {
+                e.stopPropagation();
+                controller.resetSidebarWidth();
+              }}
+            />
             <div class="fm-hub-main" data-testid="fm-embedded-view-pane">
               <EmbeddedFolderView snapshot={snapshot} controller={controller} />
             </div>
