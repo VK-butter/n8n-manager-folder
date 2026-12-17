@@ -1,22 +1,25 @@
 import { useState } from 'preact/hooks';
 import type { SmartGroup, SmartGroupRule, SmartGroupStatusFilter } from '@n8n-fm/shared';
+import type { FolderModalController, FolderModalSnapshot } from '../domain/folder-modal-controller.js';
 import { X } from './Icons.js';
 
 interface SmartGroupModalProps {
   editing?: SmartGroup;
-  onClose: () => void;
-  onSave: (name: string, rule: SmartGroupRule, existingId?: string) => Promise<void>;
-  onDelete?: (id: string) => Promise<void>;
+  snapshot: FolderModalSnapshot;
+  controller: FolderModalController;
 }
 
-export function SmartGroupModal({ editing, onClose, onSave, onDelete }: SmartGroupModalProps) {
+export function SmartGroupModal({ editing, snapshot, controller }: SmartGroupModalProps) {
   const [name, setName] = useState(editing?.name ?? '');
   const [status, setStatus] = useState<SmartGroupStatusFilter>(editing?.rule.status ?? 'any');
   const [namePrefix, setNamePrefix] = useState(editing?.rule.namePrefix ?? '');
   const [nameContains, setNameContains] = useState(editing?.rule.nameContains ?? '');
   const [tagsAny, setTagsAny] = useState((editing?.rule.tagsAny ?? []).join(', '));
   const [tagsAll, setTagsAll] = useState((editing?.rule.tagsAll ?? []).join(', '));
-  const [error, setError] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  const busy = snapshot.busyAction !== null;
+  const activeError = validationError ?? snapshot.error;
 
   const parseTags = (raw: string): string[] | undefined => {
     const items = raw
@@ -28,9 +31,10 @@ export function SmartGroupModal({ editing, onClose, onSave, onDelete }: SmartGro
 
   const handleSave = async () => {
     if (!name.trim()) {
-      setError('Smart Group name is required');
+      setValidationError('Smart Group name is required');
       return;
     }
+    setValidationError(null);
     const rule: SmartGroupRule = {
       status,
       ...(namePrefix.trim() ? { namePrefix: namePrefix.trim() } : {}),
@@ -38,25 +42,45 @@ export function SmartGroupModal({ editing, onClose, onSave, onDelete }: SmartGro
       ...(parseTags(tagsAny) ? { tagsAny: parseTags(tagsAny) } : {}),
       ...(parseTags(tagsAll) ? { tagsAll: parseTags(tagsAll) } : {}),
     };
-    try {
-      await onSave(name.trim(), rule, editing?.id);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save Smart Group');
-    }
+    await controller.saveSmartGroup(name.trim(), rule, editing?.id);
   };
 
   return (
-    <div class="fm-backdrop" onClick={onClose}>
+    <div class="fm-backdrop" onClick={() => controller.closeModal()}>
       <div class="fm-modal" data-testid="fm-smart-group-modal" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3 style={{ margin: 0 }}>{editing ? 'Edit Smart Group' : 'New Smart Group'}</h3>
-          <button type="button" class="fm-icon-btn" aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            class="fm-icon-btn"
+            aria-label="Close"
+            onClick={() => controller.closeModal()}
+          >
             <X size={15} />
           </button>
         </div>
 
-        {error && <div class="fm-banner">{error}</div>}
+        {activeError && (
+          <div
+            class="fm-banner"
+            role="alert"
+            data-testid="fm-error-banner"
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}
+          >
+            <span>{activeError}</span>
+            <button
+              type="button"
+              class="fm-icon-btn"
+              aria-label="Dismiss error"
+              onClick={() => {
+                setValidationError(null);
+                controller.dismissError();
+              }}
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
 
         <label>
           <div style={{ fontSize: '12px', marginBottom: '4px' }}>Name</div>
@@ -125,11 +149,12 @@ export function SmartGroupModal({ editing, onClose, onSave, onDelete }: SmartGro
         </label>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px' }}>
-          {editing && onDelete ? (
+          {editing ? (
             <button
               type="button"
               class="fm-btn fm-btn-danger"
-              onClick={() => void onDelete(editing.id).then(onClose)}
+              disabled={busy}
+              onClick={() => void controller.deleteSmartGroup(editing.id)}
             >
               Delete
             </button>
@@ -137,13 +162,14 @@ export function SmartGroupModal({ editing, onClose, onSave, onDelete }: SmartGro
             <span />
           )}
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button type="button" class="fm-btn" onClick={onClose}>
+            <button type="button" class="fm-btn" onClick={() => controller.closeModal()}>
               Cancel
             </button>
             <button
               type="button"
               class="fm-btn fm-btn-primary"
               data-testid="fm-sg-save-btn"
+              disabled={busy}
               onClick={() => void handleSave()}
             >
               Save

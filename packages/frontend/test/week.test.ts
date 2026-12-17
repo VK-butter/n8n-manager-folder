@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { WorkflowAssignment, WorkflowSummary } from '@n8n-fm/shared';
+import type { WorkflowAssignment } from '@n8n-fm/shared';
+import type { WorkflowSummary } from '../src/domain/workflows.js';
 import type { WorkflowTriggers } from '../src/host/n8n-client.js';
 import { readScheduleRules, type ScheduleRule } from '../src/hub/schedule-rules.js';
 import { buildJobs, minutesInHour, placeWeek, zonedNow, type ScheduleJob } from '../src/hub/week.js';

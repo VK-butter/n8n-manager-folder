@@ -8,49 +8,25 @@ import type {
   PinnedItem,
   ReconcileResult,
   SmartGroup,
-  SmartGroupRule,
   UpdateFolderInput,
   UpdateSmartGroupInput,
   WorkflowAssignment,
 } from '@n8n-fm/shared';
+import type { FolderServicePort } from '../domain/folder-modal-controller.js';
+import { requestJson } from './http.js';
 
-import { getN8nBrowserId } from './n8n-client.js';
-
-export class FolderApiClient {
+export class FolderApiClient implements FolderServicePort {
   private readonly base = '/_folder-manager/api/v1';
 
-  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const browserId = getN8nBrowserId();
-    const res = await fetch(`${this.base}${path}`, {
-      ...init,
-      credentials: 'same-origin',
-      headers: {
-        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-        accept: 'application/json',
-        ...(browserId ? { 'browser-id': browserId } : {}),
-        ...(init.headers || {}),
-      },
-    });
-    if (!res.ok) {
-      let msg = `Folder Service error (${res.status})`;
-      try {
-        const body = (await res.json()) as { error?: { message?: string } };
-        if (body?.error?.message) msg = body.error.message;
-      } catch {
-        // Ignore
-      }
-      const err = new Error(msg) as Error & { status?: number };
-      err.status = res.status;
-      throw err;
-    }
-    return (await res.json()) as T;
+  private request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    return requestJson<T>(`${this.base}${path}`, init, 'Folder Service error');
   }
 
   bootstrap(): Promise<BootstrapResponse> {
     return this.request<BootstrapResponse>('/bootstrap');
   }
 
-  createFolder(input: Partial<CreateFolderInput> & { name: string }): Promise<ManagedFolder> {
+  createFolder(input: CreateFolderInput): Promise<ManagedFolder> {
     return this.request<ManagedFolder>('/folders', {
       method: 'POST',
       body: JSON.stringify(input),
@@ -72,7 +48,7 @@ export class FolderApiClient {
 
   assignWorkflow(
     workflowId: string,
-    folderId: string | null
+    folderId: string | null,
   ): Promise<{ assignment: WorkflowAssignment | null }> {
     return this.request(`/assignments/${encodeURIComponent(workflowId)}`, {
       method: 'PUT',
@@ -88,7 +64,7 @@ export class FolderApiClient {
 
   bulkAssign(
     workflowIds: string[],
-    folderId: string | null
+    folderId: string | null,
   ): Promise<{ assignments: WorkflowAssignment[] }> {
     return this.request('/assignments/bulk', {
       method: 'POST',
@@ -116,9 +92,7 @@ export class FolderApiClient {
     });
   }
 
-  createSmartGroup(
-    input: Partial<CreateSmartGroupInput> & { name: string; rule: SmartGroupRule }
-  ): Promise<SmartGroup> {
+  createSmartGroup(input: CreateSmartGroupInput): Promise<SmartGroup> {
     return this.request<SmartGroup>('/smart-groups', {
       method: 'POST',
       body: JSON.stringify(input),

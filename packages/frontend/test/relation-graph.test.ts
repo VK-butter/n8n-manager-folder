@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { ManagedFolder, WorkflowAssignment, WorkflowSummary } from '../src/types.js';
-import { buildFolderRelationGraph, type WorkflowDependenciesMap } from '../src/relation-graph.js';
+import type { ManagedFolder, WorkflowAssignment } from '@n8n-fm/shared';
+import { buildFolderPathLabel, getFolderAncestors } from '../src/domain/folder-paths.js';
+import {
+  buildFolderRelationGraph,
+  computeIsometricLayout,
+  getBlockFaces,
+  isoProject,
+  type WorkflowDependenciesMap,
+} from '../src/domain/relation-graph.js';
+import type { WorkflowSummary } from '../src/domain/workflows.js';
 
 const wf = (id: string, name: string, active = true): WorkflowSummary => ({
   id,
@@ -30,7 +38,7 @@ const allWorkflows = [
   wf('w4', 'standalone__job'),
 ];
 
-describe('buildFolderRelationGraph', () => {
+describe('buildFolderRelationGraph & isometric projection', () => {
   it('builds workflowCall and cross-folder errorWorkflow edges with dedup and folder path', () => {
     const deps: WorkflowDependenciesMap = {
       w1: {
@@ -130,7 +138,7 @@ describe('buildFolderRelationGraph', () => {
     expect(on.nodes.map((n) => n.kind)).toEqual(['workflow', 'credential', 'data-table']);
   });
 
-  it('handles self-loops and cyclic workflow references safely', () => {
+  it('ignores self-loops consistently in edges and counts, and handles cycles safely', () => {
     const deps: WorkflowDependenciesMap = {
       w1: {
         dependencies: [
@@ -152,6 +160,49 @@ describe('buildFolderRelationGraph', () => {
     });
 
     expect(res.edges).toHaveLength(2);
+    expect(res.workflowRelationCounts.w1).toEqual({
+      callers: 1,
+      callees: 1,
+      dataTables: 0,
+      credentials: 0,
+      total: 2,
+    });
     expect(res.nodes.every((n) => Number.isFinite(n.layer) && n.layer >= 0)).toBe(true);
+  });
+
+  it('computes isometric projection, block faces, and diamond layout bounds', () => {
+    expect(isoProject(1, 1, 10)).toEqual({ x: 0, y: 64 });
+    const faces = getBlockFaces(0, 0, 1, 1, 14);
+    expect(faces.cx).toBe(0);
+    expect(faces.cy).toBe(-14);
+    expect(faces.top.split(' ')).toHaveLength(4);
+
+    const graph = buildFolderRelationGraph({
+      visibleWorkflows: [allWorkflows[0], allWorkflows[1]],
+      allWorkflows,
+      dependenciesByWorkflow: {
+        w1: { dependencies: [{ id: 'w2', type: 'workflowCall' }] },
+      },
+      folders,
+      assignments,
+    });
+    const layout = computeIsometricLayout(graph.nodes, 880, 300);
+    expect(layout.nodes).toHaveLength(2);
+    expect(layout.fitScale).toBeGreaterThanOrEqual(0.55);
+    expect(layout.fitScale).toBeLessThanOrEqual(1.18);
+  });
+
+  it('resolves folder ancestor trails and path labels safely even on cycles', () => {
+    expect(buildFolderPathLabel('f-etl', folders)).toBe('Engineering / ETL');
+    expect(getFolderAncestors('f-ops', new Map(folders.map((f) => [f.id, f]))).map((f) => f.id)).toEqual([
+      'f-eng',
+      'f-ops',
+    ]);
+
+    const cyclic: ManagedFolder[] = [
+      { id: 'a', name: 'A', parentId: 'b', sortOrder: 0, createdAt: '', updatedAt: '' },
+      { id: 'b', name: 'B', parentId: 'a', sortOrder: 0, createdAt: '', updatedAt: '' },
+    ];
+    expect(buildFolderPathLabel('a', cyclic)).toBe('B / A');
   });
 });

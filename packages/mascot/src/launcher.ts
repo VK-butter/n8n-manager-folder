@@ -1,7 +1,7 @@
 import { createFloatingMascot, type FloatingMascot } from './float.js';
 import { freeSpace, hasNoMascot, isCovered } from './free-space.js';
 import { createGuard } from './guard.js';
-import { watchHostUi } from './host-signals.js';
+import { watchHostUi, type HostSignalHandle } from './host-signals.js';
 
 declare global {
   interface Window {
@@ -13,27 +13,42 @@ declare global {
 export interface ActopusLauncherOptions {
   onActivate: () => void;
   onError?: () => void;
+  injectStyles?: (root: ShadowRoot, cssText: string) => void;
+  isHiddenPath?: (path: string) => boolean;
+  getExtraObstructions?: () => DOMRect[];
+  externalRouteUpdates?: boolean;
 }
 
 export interface ActopusLauncherHandle {
   setModalOpen: (open: boolean) => void;
-  setPath: (nextPath: string) => void;
+  setPath: (nextPath: string, store?: unknown) => void;
   destroy: () => void;
 }
 
 export function mountActopusMascot(options: ActopusLauncherOptions): ActopusLauncherHandle {
   let mascot: FloatingMascot | null = null;
+  let signals: HostSignalHandle | null = null;
   let path = window.location.pathname;
   let modalOpen = false;
   let timer = 0;
   let destroyed = false;
+  const checkHiddenPath = options.isHiddenPath ?? hasNoMascot;
+
+  const cleanupResources = () => {
+    window.clearInterval(timer);
+    signals?.destroy();
+    signals = null;
+    mascot?.destroy();
+    mascot = null;
+    if (window.__n8nMascotDebug) {
+      delete window.__n8nMascotDebug;
+    }
+  };
 
   const guard = createGuard(() => {
     if (destroyed) return;
     destroyed = true;
-    window.clearInterval(timer);
-    mascot?.destroy();
-    mascot = null;
+    cleanupResources();
     try {
       options.onError?.();
     } catch {
@@ -43,25 +58,30 @@ export function mountActopusMascot(options: ActopusLauncherOptions): ActopusLaun
 
   const sit = guard(() => {
     if (!mascot) return;
-    const off = modalOpen || hasNoMascot(path);
-    if (!off) mascot.fit(freeSpace(mascot.corner));
+    const off = modalOpen || checkHiddenPath(path);
+    if (!off) mascot.fit(freeSpace(mascot.corner, options.getExtraObstructions?.() ?? []));
     mascot.cover(off || isCovered(mascot.rect));
   });
 
   const start = guard(() => {
     if (destroyed) return;
-    window.__n8nMascotDebug = mascot = createFloatingMascot(sit, guard, () => {
-      options.onActivate();
-    });
+    window.__n8nMascotDebug = mascot = createFloatingMascot(
+      sit,
+      guard,
+      () => options.onActivate(),
+      options.injectStyles,
+    );
     sit();
     timer = window.setInterval(() => {
       if (!document.hidden) sit();
     }, 500);
   });
 
+  const onDomReady = () => start();
+
   if (window.top === window.self) {
-    guard(() =>
-      watchHostUi(
+    guard(() => {
+      signals = watchHostUi(
         {
           run: (state) => mascot?.set(state),
           page: (next) => {
@@ -70,10 +90,17 @@ export function mountActopusMascot(options: ActopusLauncherOptions): ActopusLaun
           },
         },
         guard,
-      ),
-    )();
+        { listenRouteChange: !options.externalRouteUpdates },
+      );
+    })();
     if (document.body) start();
-    else document.addEventListener('DOMContentLoaded', start, { once: true });
+    else document.addEventListener('DOMContentLoaded', onDomReady, { once: true });
+  } else {
+    try {
+      options.onError?.();
+    } catch {
+      // Ignore fallback handler error
+    }
   }
 
   return {
@@ -81,16 +108,20 @@ export function mountActopusMascot(options: ActopusLauncherOptions): ActopusLaun
       modalOpen = open;
       sit();
     },
-    setPath(nextPath: string) {
-      path = nextPath;
-      sit();
+    setPath(nextPath: string, store?: unknown) {
+      if (destroyed) return;
+      if (signals) {
+        signals.notifyPath(nextPath, store);
+      } else {
+        path = nextPath;
+        sit();
+      }
     },
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      window.clearInterval(timer);
-      mascot?.destroy();
-      mascot = null;
+      document.removeEventListener('DOMContentLoaded', onDomReady);
+      cleanupResources();
     },
   };
 }

@@ -1,9 +1,10 @@
-import type { WorkflowDependenciesMap, WorkflowSummary } from '@n8n-fm/shared';
+import type { N8nHostPort } from '../domain/folder-modal-controller.js';
+import type { WorkflowDependenciesMap } from '../domain/relation-graph.js';
+import type { N8nTag, WorkflowSummary } from '../domain/workflows.js';
+import { getN8nBrowserId, requestJson } from './http.js';
 
-export interface N8nTag {
-  id: string;
-  name: string;
-}
+export type { N8nTag };
+export { getN8nBrowserId };
 
 interface RawWorkflow {
   id: string;
@@ -40,14 +41,6 @@ function normalizeTags(raw: RawWorkflow['tags'], tagLookup: Map<string, string>)
     .filter((t) => Boolean(t.id));
 }
 
-export function getN8nBrowserId(): string | null {
-  try {
-    return window.localStorage.getItem('n8n-browserId');
-  } catch {
-    return null;
-  }
-}
-
 export interface TriggerNode {
   id: string;
   name: string;
@@ -76,7 +69,7 @@ function triggersOf(nodes: unknown[]): TriggerNode[] {
   });
 }
 
-export class N8nRestClient {
+export class N8nRestClient implements N8nHostPort {
   private readonly base: string;
   private published = new Map<string, TriggerNode[]>(); // trigger nodes of the versions that ran at the last listTriggers
 
@@ -85,31 +78,11 @@ export class N8nRestClient {
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const browserId = getN8nBrowserId();
-    const res = await fetch(`${this.base}${path}`, {
-      ...init,
-      credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        accept: 'application/json',
-        ...(browserId ? { 'browser-id': browserId } : {}),
-        ...(init.headers || {}),
-      },
-    });
-    if (!res.ok) {
-      let msg = `n8n API error (${res.status})`;
-      try {
-        const errBody = (await res.json()) as { message?: string };
-        if (errBody?.message) msg = errBody.message;
-      } catch {
-        // Ignore parse failure
-      }
-      const err = new Error(msg) as Error & { status?: number };
-      err.status = res.status;
-      throw err;
-    }
-    if (res.status === 204) return undefined as T;
-    const json = await res.json();
+    const json = await requestJson<unknown>(
+      `${this.base}${path}`,
+      init,
+      'n8n REST error',
+    );
     return unwrapData<T>(json);
   }
 
@@ -150,16 +123,11 @@ export class N8nRestClient {
         filter: JSON.stringify({}),
         ...(select ? { select: JSON.stringify(select) } : {}),
       });
-      const browserId = getN8nBrowserId();
-      const res = await fetch(`${this.base}/workflows?${qs.toString()}`, {
-        credentials: 'same-origin',
-        headers: {
-          accept: 'application/json',
-          ...(browserId ? { 'browser-id': browserId } : {}),
-        },
-      });
-      if (!res.ok) throw new Error(`Failed to list workflows (${res.status})`);
-      const json = (await res.json()) as { data?: RawWorkflow[]; count?: number };
+      const json = await requestJson<{ data?: RawWorkflow[]; count?: number }>(
+        `${this.base}/workflows?${qs.toString()}`,
+        {},
+        'Failed to list workflows',
+      );
       const rows = Array.isArray(json.data) ? json.data : [];
       for (const row of rows) all.set(String(row.id), row);
       skip += take;

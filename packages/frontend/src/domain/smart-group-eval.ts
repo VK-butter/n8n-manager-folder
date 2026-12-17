@@ -1,4 +1,5 @@
-import type { SmartGroup, SmartGroupRule, WorkflowSummary } from './types.js';
+import type { SmartGroup, SmartGroupRule } from '@n8n-fm/shared';
+import type { WorkflowSummary } from './workflows.js';
 
 export const BUILTIN_SMART_GROUPS: readonly SmartGroup[] = [
   {
@@ -35,7 +36,7 @@ export const BUILTIN_SMART_GROUPS: readonly SmartGroup[] = [
 
 export function evaluateSmartGroup(
   rule: SmartGroupRule,
-  workflow: Pick<WorkflowSummary, 'name' | 'active' | 'isArchived' | 'tags'>
+  workflow: Pick<WorkflowSummary, 'name' | 'active' | 'isArchived' | 'tags'>,
 ): boolean {
   switch (rule.status) {
     case 'published':

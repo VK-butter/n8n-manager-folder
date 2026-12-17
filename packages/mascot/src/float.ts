@@ -78,10 +78,29 @@ export interface FloatingMascot {
   destroy(): void;
 }
 
+function applyDefaultShadowStyles(root: ShadowRoot, cssText: string): void {
+  try {
+    if (typeof CSSStyleSheet !== 'undefined' && 'adoptedStyleSheets' in root) {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(cssText);
+      root.adoptedStyleSheets = [sheet];
+      return;
+    }
+  } catch {
+    // Fallback to <style>
+  }
+  const style = document.createElement('style');
+  const nonce = document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"]')?.nonce;
+  if (nonce) style.nonce = nonce;
+  style.textContent = cssText;
+  root.appendChild(style);
+}
+
 export function createFloatingMascot(
   onCorner: () => void,
   guard: Guard,
   onActivate?: () => void,
+  injectStyles?: (root: ShadowRoot, cssText: string) => void,
 ): FloatingMascot {
   const prefs = loadPrefs();
   const listeners = new AbortController();
@@ -96,9 +115,7 @@ export function createFloatingMascot(
   host.setAttribute('data-n8n-mascot-host', '');
   host.setAttribute('data-away', '');
   const root = host.attachShadow({ mode: 'open' });
-  const sheet = new CSSStyleSheet(); // needs no nonce under n8n's CSP
-  sheet.replaceSync(CSS);
-  root.adoptedStyleSheets = [sheet];
+  (injectStyles ?? applyDefaultShadowStyles)(root, CSS);
 
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, id: string, parent: ParentNode, label?: string) => {
     const e = document.createElement(tag);

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { StoreError } from '../src/store/folder-store.js';
+import { PostgresFolderStore } from '../src/store/postgres-store.js';
 import { SqliteFolderStore } from '../src/store/sqlite-store.js';
 
 describe('SqliteFolderStore', () => {
@@ -50,6 +51,26 @@ describe('SqliteFolderStore', () => {
     await expect(
       store.createFolder({ name: 'L11', parentId, sortOrder: 0 })
     ).rejects.toMatchObject({ code: 'MAX_DEPTH_EXCEEDED' });
+
+    // Moving a subtree whose combined depth exceeds 10 is also rejected
+    const branchA = await store.createFolder({ name: 'BranchA', parentId: null, sortOrder: 0 });
+    await store.createFolder({ name: 'BranchALeaf', parentId: branchA.id, sortOrder: 0 });
+    await expect(
+      store.updateFolder(branchA.id, { parentId })
+    ).rejects.toMatchObject({ code: 'MAX_DEPTH_EXCEEDED' });
+
+    await expect(store.deleteFolder('missing-folder')).rejects.toMatchObject({
+      code: 'FOLDER_NOT_FOUND',
+    });
+  });
+
+  it('exposes HTTP-free domain error codes from PostgresFolderStore stub', async () => {
+    const emptyCfg = new PostgresFolderStore('');
+    await expect(emptyCfg.init()).rejects.toMatchObject({ code: 'INVALID_CONFIG' });
+
+    const pgStub = new PostgresFolderStore('postgres://localhost/db');
+    await expect(pgStub.init()).rejects.toMatchObject({ code: 'POSTGRES_NOT_IMPLEMENTED' });
+    await expect(pgStub.listFolders()).rejects.toMatchObject({ code: 'POSTGRES_NOT_IMPLEMENTED' });
   });
 
   it('promotes child folders and workflows upward on delete and cleans folder pins', async () => {

@@ -16,6 +16,15 @@ export interface HostEvents {
   page(path: string): void;
 }
 
+export interface HostSignalHandle {
+  notifyPath(nextPath: string, store?: unknown): void;
+  destroy(): void;
+}
+
+export interface WatchHostUiOptions {
+  listenRouteChange?: boolean;
+}
+
 interface RunMessage {
   type: string;
   data?: { executionId?: string; workflowId?: string; status?: string };
@@ -48,11 +57,16 @@ const pageOf = (path: string) => path.split('/').slice(0, 3).join('/'); // openi
  * n8n's live run messages are the main signal: they carry the real status, and they also come for runs that are not
  * saved, where the finish hook stays silent. Their store is private to n8n, so if it ever moves, the hooks take over.
  */
-export function watchHostUi({ run, page }: HostEvents, guard: Guard): void {
+export function watchHostUi(
+  { run, page }: HostEvents,
+  guard: Guard,
+  options: WatchHostUiOptions = {},
+): HostSignalHandle {
   const runs = new Map<string, string>(); // execution id -> the page it belongs to
   let path = window.location.pathname;
   let live = false; // the store was found
   let heard = -Infinity; // when it last had something to say about this page
+  const cleanups: Array<() => void> = [];
 
   const listen = (store: unknown) => {
     if (live) return;
@@ -75,12 +89,26 @@ export function watchHostUi({ run, page }: HostEvents, guard: Guard): void {
 
   const on = (group: string, name: string, fn: (metadata: Record<string, any>) => void) => {
     const hooks = (window.n8nExternalHooks ??= {});
-    ((hooks[group] ??= {})[name] ??= []).push(
-      guard((store: unknown, metadata?: unknown) => {
-        listen(store);
-        fn((metadata ?? {}) as Record<string, any>);
-      }),
-    );
+    const list = ((hooks[group] ??= {})[name] ??= []);
+    const wrapped: Hook = guard((store: unknown, metadata?: unknown) => {
+      listen(store);
+      fn((metadata ?? {}) as Record<string, any>);
+    });
+    list.push(wrapped);
+    cleanups.push(() => {
+      const current = window.n8nExternalHooks?.[group]?.[name];
+      if (!current) return;
+      const idx = current.indexOf(wrapped);
+      if (idx !== -1) current.splice(idx, 1);
+    });
+  };
+
+  const notifyPath = (nextPath: string, store?: unknown) => {
+    if (store !== undefined) listen(store);
+    const was = pageOf(path);
+    path = nextPath;
+    if (pageOf(path) !== was) run('idle');
+    page(path);
   };
 
   on('nodeView', 'onRunWorkflow', () => {}); // fires before the first run is sent: the last chance to start listening
@@ -99,10 +127,19 @@ export function watchHostUi({ run, page }: HostEvents, guard: Guard): void {
     if (!resultDataError) run('success');
     else run(resultDataError.name === 'ManualExecutionCancelledError' ? 'idle' : 'error');
   });
-  on('main', 'routeChange', ({ to }) => {
-    const was = pageOf(path);
-    path = to?.path ?? window.location.pathname;
-    if (pageOf(path) !== was) run('idle');
-    page(path);
-  });
+
+  if (options.listenRouteChange !== false) {
+    on('main', 'routeChange', ({ to }) => {
+      notifyPath(to?.path ?? window.location.pathname);
+    });
+  }
+
+  return {
+    notifyPath,
+    destroy() {
+      while (cleanups.length > 0) {
+        cleanups.pop()!();
+      }
+    },
+  };
 }

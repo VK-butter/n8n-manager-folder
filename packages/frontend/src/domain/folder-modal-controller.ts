@@ -1,0 +1,868 @@
+import type {
+  BootstrapResponse,
+  CreateFolderInput,
+  CreatePinInput,
+  CreateSmartGroupInput,
+  DeleteFolderResult,
+  ManagedFolder,
+  PinnedItem,
+  ReconcileResult,
+  SmartGroup,
+  SmartGroupRule,
+  UpdateFolderInput,
+  UpdateSmartGroupInput,
+  WorkflowAssignment,
+} from '@n8n-fm/shared';
+import type { ActiveFolderView, SidebarSectionId, StageViewMode, ViewPreferences } from '../host/prefs.js';
+import { buildFolderPathLabel, getFolderAncestors } from './folder-paths.js';
+import { buildFolderRelationGraph, type RelationGraphResult, type WorkflowDependenciesMap } from './relation-graph.js';
+import { BUILTIN_SMART_GROUPS, deriveWorkflowPrefillFromRule, evaluateSmartGroup } from './smart-group-eval.js';
+import type { N8nTag, WorkflowSummary } from './workflows.js';
+
+export const WORKFLOW_DRAG_MIME = 'application/x-n8n-fm-workflow';
+
+export interface FolderServicePort {
+  bootstrap(): Promise<BootstrapResponse>;
+  createFolder(input: CreateFolderInput): Promise<ManagedFolder>;
+  updateFolder(id: string, input: UpdateFolderInput): Promise<ManagedFolder>;
+  deleteFolder(id: string): Promise<DeleteFolderResult>;
+  assignWorkflow(workflowId: string, folderId: string | null): Promise<{ assignment: WorkflowAssignment | null }>;
+  deleteAssignment(workflowId: string): Promise<{ removedWorkflowIds: string[] }>;
+  bulkAssign(workflowIds: string[], folderId: string | null): Promise<{ assignments: WorkflowAssignment[] }>;
+  reconcile(candidateWorkflowIds: string[]): Promise<ReconcileResult>;
+  createPin(input: CreatePinInput): Promise<PinnedItem>;
+  deletePin(pinId: string): Promise<{ deletedId: string }>;
+  createSmartGroup(input: CreateSmartGroupInput): Promise<SmartGroup>;
+  updateSmartGroup(id: string, input: UpdateSmartGroupInput): Promise<SmartGroup>;
+  deleteSmartGroup(id: string): Promise<{ deletedId: string }>;
+}
+
+export interface N8nHostPort {
+  listTags(): Promise<N8nTag[]>;
+  createTag(name: string): Promise<N8nTag>;
+  listWorkflows(tagsHint?: N8nTag[]): Promise<WorkflowSummary[]>;
+  createWorkflow(options: { name?: string; tagIds?: string[] }): Promise<WorkflowSummary>;
+  renameWorkflow(workflowId: string, name: string, checksum?: string): Promise<void>;
+  setWorkflowTags(workflowId: string, tagIds: string[]): Promise<void>;
+  togglePublish(workflow: WorkflowSummary, nextActive: boolean): Promise<void>;
+  duplicateWorkflow(workflowId: string): Promise<WorkflowSummary>;
+  archiveWorkflow(workflow: WorkflowSummary): Promise<void>;
+  unarchiveWorkflow(workflowId: string): Promise<void>;
+  deleteWorkflow(workflow: WorkflowSummary): Promise<void>;
+  getWorkflowDependencies(workflowIds: string[]): Promise<WorkflowDependenciesMap>;
+}
+
+export interface PrefsPort {
+  load(): ViewPreferences;
+  save(next: ViewPreferences): void;
+}
+
+export interface TreeNode {
+  folder: ManagedFolder;
+  children: TreeNode[];
+  directCount: number;
+}
+
+export type FolderModalModalState =
+  | { kind: 'none' }
+  | { kind: 'bulk-organizer' }
+  | { kind: 'smart-group'; editing?: SmartGroup }
+  | { kind: 'delete-folder'; folder: ManagedFolder; childCount: number; workflowCount: number }
+  | { kind: 'edit-tags'; workflow: WorkflowSummary };
+
+export interface BreadcrumbItem {
+  label: string;
+  view?: ActiveFolderView;
+  current?: boolean;
+}
+
+export interface FolderModalSnapshot {
+  loading: boolean;
+  busyAction: string | null;
+  error: string | null;
+  folders: ManagedFolder[];
+  assignments: WorkflowAssignment[];
+  pins: PinnedItem[];
+  smartGroups: SmartGroup[];
+  workflows: WorkflowSummary[];
+  tags: N8nTag[];
+  dependenciesByWorkflow: WorkflowDependenciesMap;
+  selectedNodeId: string | null;
+  showDataTables: boolean;
+  showCredentials: boolean;
+  activeView: ActiveFolderView;
+  searchQuery: string;
+  pendingDeleteWorkflowId: string | null;
+  modalOpen: boolean;
+  mascotFallback: boolean;
+  prefs: ViewPreferences;
+  modal: FolderModalModalState;
+  loadError: string | null; // why the last refresh failed; `error` is also about other actions, and silent on a 401
+
+  // Derived view state
+  foldersById: Map<string, ManagedFolder>;
+  workflowsById: Map<string, WorkflowSummary>;
+  assignmentsByWorkflow: Map<string, string>;
+  folderPathById: Map<string, string>;
+  folderTree: TreeNode[];
+  allSmartGroups: SmartGroup[];
+  pinnedFolderIds: Set<string>;
+  pinnedWorkflowIds: Set<string>;
+  unassignedCount: number;
+  allVisibleWorkflowCount: number;
+  activeFolder: ManagedFolder | undefined;
+  activeSmartGroup: SmartGroup | undefined;
+  viewTitle: string;
+  forceIncludeArchived: boolean;
+  visibleWorkflows: WorkflowSummary[];
+  childFolders: ManagedFolder[];
+  breadcrumbs: BreadcrumbItem[];
+  orphanWorkflowIds: string[];
+  relationGraph: RelationGraphResult;
+  scopeResourceCounts: { dataTables: number; credentials: number };
+  resolvedStageMode: 'split' | 'list' | 'map';
+}
+
+export function buildFolderTree(
+  folders: ManagedFolder[],
+  assignments: WorkflowAssignment[],
+  workflowsById: Map<string, WorkflowSummary>,
+  showArchived: boolean,
+): TreeNode[] {
+  const countByFolder = new Map<string, number>();
+  for (const a of assignments) {
+    const wf = workflowsById.get(a.workflowId);
+    if (!wf) continue;
+    if (!showArchived && wf.isArchived) continue;
+    countByFolder.set(a.folderId, (countByFolder.get(a.folderId) ?? 0) + 1);
+  }
+
+  const byParent = new Map<string | null, ManagedFolder[]>();
+  for (const f of folders) {
+    const list = byParent.get(f.parentId) ?? [];
+    list.push(f);
+    byParent.set(f.parentId, list);
+  }
+
+  const seen = new Set<string>();
+  const build = (parentId: string | null): TreeNode[] => {
+    const items = (byParent.get(parentId) ?? []).slice().sort((a, b) => {
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+      return a.name.localeCompare(b.name);
+    });
+    const nodes: TreeNode[] = [];
+    for (const folder of items) {
+      if (seen.has(folder.id)) continue;
+      seen.add(folder.id);
+      nodes.push({
+        folder,
+        children: build(folder.id),
+        directCount: countByFolder.get(folder.id) ?? 0,
+      });
+    }
+    return nodes;
+  };
+
+  return build(null);
+}
+
+interface RawState {
+  loading: boolean;
+  busyAction: string | null;
+  error: string | null;
+  folders: ManagedFolder[];
+  assignments: WorkflowAssignment[];
+  pins: PinnedItem[];
+  smartGroups: SmartGroup[];
+  workflows: WorkflowSummary[];
+  tags: N8nTag[];
+  dependenciesByWorkflow: WorkflowDependenciesMap;
+  selectedNodeId: string | null;
+  showDataTables: boolean;
+  showCredentials: boolean;
+  activeView: ActiveFolderView;
+  searchQuery: string;
+  pendingDeleteWorkflowId: string | null;
+  modalOpen: boolean;
+  mascotFallback: boolean;
+  prefs: ViewPreferences;
+  modal: FolderModalModalState;
+  loadError: string | null;
+}
+
+export interface FolderModalControllerOptions {
+  folderService: FolderServicePort;
+  n8nHost: N8nHostPort;
+  prefsStorage: PrefsPort;
+  navigateTo?: (path: string) => void;
+  isAuthenticatedPath?: () => boolean;
+  onModalOpenChange?: (open: boolean) => void;
+  onRefreshed?: (readFrom: number) => void; // readFrom: when the reading of the new data began
+}
+
+function computeSnapshot(raw: RawState): FolderModalSnapshot {
+  const foldersById = new Map(raw.folders.map((f) => [f.id, f]));
+  const workflowsById = new Map(raw.workflows.map((w) => [w.id, w]));
+  const assignmentsByWorkflow = new Map(raw.assignments.map((a) => [a.workflowId, a.folderId]));
+  const folderPathById = new Map(
+    raw.folders.map((f) => [f.id, buildFolderPathLabel(f.id, foldersById)]),
+  );
+
+  const pinnedFolderIds = new Set(
+    raw.pins.filter((p) => p.targetType === 'folder').map((p) => p.targetId),
+  );
+  const pinnedWorkflowIds = new Set(
+    raw.pins.filter((p) => p.targetType === 'workflow').map((p) => p.targetId),
+  );
+
+  const folderTree = buildFolderTree(
+    raw.folders,
+    raw.assignments,
+    workflowsById,
+    raw.prefs.showArchived,
+  );
+  const allSmartGroups: SmartGroup[] = [...BUILTIN_SMART_GROUPS, ...raw.smartGroups];
+
+  const nonArchivedScope = raw.workflows.filter((w) => raw.prefs.showArchived || !w.isArchived);
+  const allVisibleWorkflowCount = nonArchivedScope.length;
+  const unassignedCount = nonArchivedScope.filter((w) => !assignmentsByWorkflow.has(w.id)).length;
+  const orphanWorkflowIds = raw.assignments
+    .filter((a) => !workflowsById.has(a.workflowId))
+    .map((a) => a.workflowId);
+
+  let viewTitle = 'All Workflows';
+  let activeFolder: ManagedFolder | undefined;
+  let activeSmartGroup: SmartGroup | undefined;
+
+  if (raw.activeView.kind === 'unassigned') {
+    viewTitle = 'Unassigned Workflows';
+  } else if (raw.activeView.kind === 'folder') {
+    activeFolder = foldersById.get(raw.activeView.folderId);
+    viewTitle = activeFolder
+      ? folderPathById.get(activeFolder.id) || activeFolder.name
+      : 'Managed Folder';
+  } else if (raw.activeView.kind === 'smart-group') {
+    const groupId = raw.activeView.groupId;
+    activeSmartGroup = allSmartGroups.find((g) => g.id === groupId);
+    viewTitle = activeSmartGroup ? `Smart Group: ${activeSmartGroup.name}` : 'Smart Group';
+  }
+
+  const forceIncludeArchived = activeSmartGroup?.rule.status === 'archived';
+  const q = raw.searchQuery.trim().toLowerCase();
+
+  const visibleWorkflows = raw.workflows
+    .filter((wf) => {
+      if (raw.activeView.kind === 'unassigned') {
+        if (assignmentsByWorkflow.has(wf.id)) return false;
+      } else if (raw.activeView.kind === 'folder') {
+        if (assignmentsByWorkflow.get(wf.id) !== raw.activeView.folderId) return false;
+      } else if (activeSmartGroup) {
+        if (!evaluateSmartGroup(activeSmartGroup.rule, wf)) return false;
+      }
+
+      if (!forceIncludeArchived && !raw.prefs.showArchived && wf.isArchived) {
+        return false;
+      }
+
+      if (q && !wf.name.toLowerCase().includes(q) && !wf.id.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (raw.prefs.sortBy === 'name') {
+        return a.name.localeCompare(b.name);
+      }
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+
+  const childFolders =
+    raw.activeView.kind === 'folder'
+      ? raw.folders.filter((f) => f.parentId === (raw.activeView as { kind: 'folder'; folderId: string }).folderId)
+      : raw.activeView.kind === 'all'
+        ? raw.folders.filter((f) => f.parentId === null)
+        : [];
+
+  const breadcrumbs: BreadcrumbItem[] = [{ label: 'All Workflows', view: { kind: 'all' } }];
+  if (raw.activeView.kind === 'unassigned') {
+    breadcrumbs.push({ label: 'Unassigned', current: true });
+  } else if (raw.activeView.kind === 'smart-group') {
+    breadcrumbs.push({ label: activeSmartGroup?.name ?? 'Smart Group', current: true });
+  } else if (activeFolder) {
+    const trail = getFolderAncestors(activeFolder.id, foldersById);
+    trail.forEach((f, idx) => {
+      breadcrumbs.push({
+        label: f.name,
+        view: { kind: 'folder', folderId: f.id },
+        current: idx === trail.length - 1,
+      });
+    });
+  } else {
+    breadcrumbs[0].current = true;
+  }
+
+  const relationGraph = buildFolderRelationGraph({
+    visibleWorkflows,
+    allWorkflows: raw.workflows,
+    dependenciesByWorkflow: raw.dependenciesByWorkflow,
+    folders: raw.folders,
+    assignments: raw.assignments,
+    includeDataTables: raw.showDataTables,
+    includeCredentials: raw.showCredentials,
+  });
+
+  const dtIds = new Set<string>();
+  const credIds = new Set<string>();
+  for (const wf of visibleWorkflows) {
+    for (const dep of raw.dependenciesByWorkflow[wf.id]?.dependencies ?? []) {
+      if (dep.type === 'dataTableId') dtIds.add(dep.id);
+      else if (dep.type === 'credentialId') credIds.add(dep.id);
+    }
+  }
+
+  const stageMode = raw.prefs.stageMode;
+  const resolvedStageMode: 'split' | 'list' | 'map' =
+    stageMode === 'auto'
+      ? relationGraph.hasWorkflowRelations
+        ? 'split'
+        : 'list'
+      : stageMode;
+
+  return {
+    ...raw,
+    foldersById,
+    workflowsById,
+    assignmentsByWorkflow,
+    folderPathById,
+    folderTree,
+    allSmartGroups,
+    pinnedFolderIds,
+    pinnedWorkflowIds,
+    unassignedCount,
+    allVisibleWorkflowCount,
+    activeFolder,
+    activeSmartGroup,
+    viewTitle,
+    forceIncludeArchived,
+    visibleWorkflows,
+    childFolders,
+    breadcrumbs,
+    orphanWorkflowIds,
+    relationGraph,
+    scopeResourceCounts: { dataTables: dtIds.size, credentials: credIds.size },
+    resolvedStageMode,
+  };
+}
+
+export class FolderModalController {
+  private raw: RawState;
+  private snapshot: FolderModalSnapshot;
+  private listeners = new Set<(snapshot: FolderModalSnapshot) => void>();
+  private loadingPromise: Promise<void> | null = null;
+  private loadAgain = false;
+
+  constructor(private readonly opts: FolderModalControllerOptions) {
+    this.raw = {
+      loading: false,
+      busyAction: null,
+      error: null,
+      folders: [],
+      assignments: [],
+      pins: [],
+      smartGroups: [],
+      workflows: [],
+      tags: [],
+      dependenciesByWorkflow: {},
+      selectedNodeId: null,
+      showDataTables: false,
+      showCredentials: false,
+      activeView: { kind: 'all' },
+      searchQuery: '',
+      pendingDeleteWorkflowId: null,
+      modalOpen: false,
+      mascotFallback: false,
+      prefs: opts.prefsStorage.load(),
+      modal: { kind: 'none' },
+      loadError: null,
+    };
+    this.snapshot = computeSnapshot(this.raw);
+  }
+
+  getSnapshot(): FolderModalSnapshot {
+    return this.snapshot;
+  }
+
+  subscribe(listener: (snapshot: FolderModalSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private commit(patch: Partial<RawState>): void {
+    this.raw = { ...this.raw, ...patch };
+    this.snapshot = computeSnapshot(this.raw);
+    for (const listener of this.listeners) {
+      listener(this.snapshot);
+    }
+  }
+
+  private updatePrefs(patch: Partial<ViewPreferences>): ViewPreferences {
+    const nextPrefs = { ...this.raw.prefs, ...patch };
+    this.opts.prefsStorage.save(nextPrefs);
+    return nextPrefs;
+  }
+
+  private async runMutation(actionName: string, fn: () => Promise<void>): Promise<boolean> {
+    this.commit({ busyAction: actionName, error: null });
+    try {
+      await fn();
+      this.commit({ busyAction: null });
+      return true;
+    } catch (err) {
+      this.commit({
+        busyAction: null,
+        error: err instanceof Error ? err.message : 'Action failed',
+      });
+      return false;
+    }
+  }
+
+  dismissError(): void {
+    if (this.raw.error !== null) {
+      this.commit({ error: null });
+    }
+  }
+
+  setMascotFallback(mascotFallback: boolean): void {
+    this.commit({ mascotFallback });
+  }
+
+  setSearchQuery(searchQuery: string): void {
+    this.commit({ searchQuery });
+  }
+
+  setPendingDeleteWorkflowId(pendingDeleteWorkflowId: string | null): void {
+    this.commit({ pendingDeleteWorkflowId });
+  }
+
+  setActiveView(activeView: ActiveFolderView): void {
+    this.commit({ activeView, selectedNodeId: null, pendingDeleteWorkflowId: null });
+  }
+
+  selectNode(selectedNodeId: string | null): void {
+    this.commit({ selectedNodeId });
+  }
+
+  toggleDataTables(): void {
+    this.commit({ showDataTables: !this.raw.showDataTables });
+  }
+
+  toggleCredentials(): void {
+    this.commit({ showCredentials: !this.raw.showCredentials });
+  }
+
+  toggleShowArchived(): void {
+    this.commit({ prefs: this.updatePrefs({ showArchived: !this.raw.prefs.showArchived }) });
+  }
+
+  changeSort(sortBy: 'updatedAt' | 'name'): void {
+    this.commit({ prefs: this.updatePrefs({ sortBy }) });
+  }
+
+  changeStageMode(stageMode: StageViewMode): void {
+    this.commit({ prefs: this.updatePrefs({ stageMode }) });
+  }
+
+  toggleExpand(folderId: string): void {
+    const set = new Set(this.raw.prefs.expandedFolderIds);
+    if (set.has(folderId)) set.delete(folderId);
+    else set.add(folderId);
+    this.commit({ prefs: this.updatePrefs({ expandedFolderIds: Array.from(set) }) });
+  }
+
+  toggleSection(section: SidebarSectionId): void {
+    const set = new Set(this.raw.prefs.collapsedSections);
+    if (set.has(section)) set.delete(section);
+    else set.add(section);
+    this.commit({ prefs: this.updatePrefs({ collapsedSections: Array.from(set) }) });
+  }
+
+  openHub(): void {
+    if (this.opts.isAuthenticatedPath && !this.opts.isAuthenticatedPath()) return;
+    this.opts.onModalOpenChange?.(true);
+    this.commit({ modalOpen: true });
+    void this.refreshData();
+  }
+
+  closeHub(): void {
+    this.opts.onModalOpenChange?.(false);
+    this.commit({ modalOpen: false, modal: { kind: 'none' }, pendingDeleteWorkflowId: null });
+  }
+
+  toggleHub(): void {
+    if (this.raw.modalOpen) this.closeHub();
+    else this.openHub();
+  }
+
+  closeModal(): void {
+    this.commit({ modal: { kind: 'none' }, error: null });
+  }
+
+  handleEscapeKey(): boolean {
+    if (this.raw.modal.kind !== 'none') {
+      this.closeModal();
+      return true;
+    }
+    if (this.raw.modalOpen) {
+      this.closeHub();
+      return true;
+    }
+    return false;
+  }
+
+  openWorkflow(workflowId: string): void {
+    this.closeHub();
+    this.opts.navigateTo?.(`/workflow/${encodeURIComponent(workflowId)}`);
+  }
+
+  openBulkOrganizer(): void {
+    this.commit({ modal: { kind: 'bulk-organizer' }, error: null });
+  }
+
+  openSmartGroupModal(editing?: SmartGroup): void {
+    this.commit({ modal: { kind: 'smart-group', editing }, error: null });
+  }
+
+  openTagsModal(workflow: WorkflowSummary): void {
+    this.commit({ modal: { kind: 'edit-tags', workflow }, error: null });
+  }
+
+  requestDeleteFolder(folder: ManagedFolder): void {
+    const childCount = this.raw.folders.filter((f) => f.parentId === folder.id).length;
+    const workflowCount = this.raw.assignments.filter((a) => a.folderId === folder.id).length;
+    this.commit({
+      error: null,
+      modal: { kind: 'delete-folder', folder, childCount, workflowCount },
+    });
+  }
+
+  /** A call during a refresh makes it run once more, because the running one may have read the older state. */
+  async refreshData(): Promise<void> {
+    if (this.loadingPromise) {
+      this.loadAgain = true;
+      return this.loadingPromise;
+    }
+
+    this.loadingPromise = (async () => {
+      try {
+        let loaded: boolean;
+        let readFrom: number;
+        do {
+          this.loadAgain = false;
+          readFrom = Date.now();
+          loaded = await this.loadOnce();
+        } while (this.loadAgain);
+        if (loaded) this.opts.onRefreshed?.(readFrom);
+      } finally {
+        this.loadingPromise = null;
+      }
+    })();
+
+    return this.loadingPromise;
+  }
+
+  private async loadOnce(): Promise<boolean> {
+    this.commit({ loading: true, error: null });
+    try {
+      const [boot, tags] = await Promise.all([
+        this.opts.folderService.bootstrap(),
+        this.opts.n8nHost.listTags(),
+      ]);
+      const workflows = await this.opts.n8nHost.listWorkflows(tags);
+      const dependenciesByWorkflow = await this.opts.n8nHost
+        .getWorkflowDependencies(workflows.map((w) => w.id))
+        .catch(() => ({}));
+      this.commit({
+        loading: false,
+        error: null,
+        loadError: null,
+        folders: boot.folders,
+        assignments: boot.assignments,
+        pins: boot.pins,
+        smartGroups: boot.smartGroups,
+        tags,
+        workflows,
+        dependenciesByWorkflow,
+      });
+      return true;
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      if (status === 401) {
+        this.commit({
+          loading: false,
+          error: null,
+          loadError: 'n8n says that you are not signed in. Sign in again.',
+        });
+      } else {
+        const error = err instanceof Error ? err.message : 'Unable to reach Folder Service';
+        this.commit({ loading: false, error, loadError: error });
+      }
+      return false;
+    }
+  }
+
+  private async resolveTagIdsByName(tagNames: string[]): Promise<string[]> {
+    const existingByName = new Map(this.raw.tags.map((t) => [t.name.toLowerCase(), t]));
+    const ids: string[] = [];
+    for (const rawName of tagNames) {
+      const name = rawName.trim();
+      if (!name) continue;
+      let tag = existingByName.get(name.toLowerCase());
+      if (!tag) {
+        tag = await this.opts.n8nHost.createTag(name);
+        existingByName.set(name.toLowerCase(), tag);
+      }
+      ids.push(tag.id);
+    }
+    return ids;
+  }
+
+  createFolder(name: string, parentId: string | null): Promise<boolean> {
+    return this.runMutation('createFolder', async () => {
+      const created = await this.opts.folderService.createFolder({ name, parentId });
+      const expanded = new Set(this.raw.prefs.expandedFolderIds);
+      if (parentId) expanded.add(parentId);
+      const nextPrefs = this.updatePrefs({ expandedFolderIds: Array.from(expanded) });
+      this.commit({
+        folders: [...this.raw.folders, created],
+        prefs: nextPrefs,
+      });
+    });
+  }
+
+  renameFolder(folderId: string, name: string): Promise<boolean> {
+    return this.runMutation('renameFolder', async () => {
+      const updated = await this.opts.folderService.updateFolder(folderId, { name });
+      this.commit({
+        folders: this.raw.folders.map((f) => (f.id === folderId ? updated : f)),
+      });
+    });
+  }
+
+  confirmDeleteFolder(folderId: string): Promise<boolean> {
+    return this.runMutation('confirmDeleteFolder', async () => {
+      await this.opts.folderService.deleteFolder(folderId);
+      const boot = await this.opts.folderService.bootstrap();
+      const nextView =
+        this.raw.activeView.kind === 'folder' && this.raw.activeView.folderId === folderId
+          ? ({ kind: 'all' } as const)
+          : this.raw.activeView;
+      this.commit({
+        folders: boot.folders,
+        assignments: boot.assignments,
+        pins: boot.pins,
+        activeView: nextView,
+        modal: { kind: 'none' },
+      });
+    });
+  }
+
+  assignWorkflow(workflowId: string, folderId: string | null): Promise<boolean> {
+    return this.runMutation('assignWorkflow', async () => {
+      const res = await this.opts.folderService.assignWorkflow(workflowId, folderId);
+      const filtered = this.raw.assignments.filter((a) => a.workflowId !== workflowId);
+      this.commit({
+        assignments: res.assignment ? [...filtered, res.assignment] : filtered,
+      });
+    });
+  }
+
+  togglePin(targetType: 'folder' | 'workflow', targetId: string): Promise<boolean> {
+    return this.runMutation('togglePin', async () => {
+      const existing = this.raw.pins.find(
+        (p) => p.targetType === targetType && p.targetId === targetId,
+      );
+      if (existing) {
+        await this.opts.folderService.deletePin(existing.id);
+        this.commit({ pins: this.raw.pins.filter((p) => p.id !== existing.id) });
+      } else {
+        const created = await this.opts.folderService.createPin({ targetType, targetId });
+        this.commit({ pins: [...this.raw.pins, created] });
+      }
+    });
+  }
+
+  createWorkflow(): Promise<boolean> {
+    return this.runMutation('createWorkflow', async () => {
+      let name: string | undefined;
+      let tagIds: string[] = [];
+      let targetFolderId: string | null = null;
+
+      if (this.raw.activeView.kind === 'folder') {
+        targetFolderId = this.raw.activeView.folderId;
+      } else if (this.raw.activeView.kind === 'smart-group') {
+        const sg = this.snapshot.activeSmartGroup;
+        if (sg) {
+          const prefill = deriveWorkflowPrefillFromRule(sg.rule);
+          if (prefill.namePrefix) {
+            name = `${prefill.namePrefix}workflow_${Date.now().toString(36)}`;
+          }
+          if (prefill.tagNames.length > 0) {
+            tagIds = await this.resolveTagIdsByName(prefill.tagNames);
+          }
+        }
+      }
+
+      const created = await this.opts.n8nHost.createWorkflow({ name, tagIds });
+      if (targetFolderId) {
+        await this.opts.folderService.assignWorkflow(created.id, targetFolderId);
+      }
+      await this.refreshData();
+      this.openWorkflow(created.id);
+    });
+  }
+
+  togglePublish(workflow: WorkflowSummary): Promise<boolean> {
+    return this.runMutation('togglePublish', async () => {
+      await this.opts.n8nHost.togglePublish(workflow, !workflow.active);
+      await this.refreshData();
+    });
+  }
+
+  renameWorkflow(workflow: WorkflowSummary, name: string): Promise<boolean> {
+    if (!name.trim()) return Promise.resolve(false);
+    return this.runMutation('renameWorkflow', async () => {
+      await this.opts.n8nHost.renameWorkflow(workflow.id, name, workflow.checksum);
+      await this.refreshData();
+    });
+  }
+
+  duplicateWorkflow(workflowId: string): Promise<boolean> {
+    return this.runMutation('duplicateWorkflow', async () => {
+      const created = await this.opts.n8nHost.duplicateWorkflow(workflowId);
+      if (this.raw.activeView.kind === 'folder') {
+        await this.opts.folderService.assignWorkflow(created.id, this.raw.activeView.folderId);
+      }
+      await this.refreshData();
+    });
+  }
+
+  archiveToggle(workflow: WorkflowSummary): Promise<boolean> {
+    return this.runMutation('archiveToggle', async () => {
+      if (workflow.isArchived) {
+        await this.opts.n8nHost.unarchiveWorkflow(workflow.id);
+      } else {
+        await this.opts.n8nHost.archiveWorkflow(workflow);
+      }
+      await this.refreshData();
+    });
+  }
+
+  deleteWorkflow(workflow: WorkflowSummary): Promise<boolean> {
+    return this.runMutation('deleteWorkflow', async () => {
+      await this.opts.n8nHost.deleteWorkflow(workflow);
+      await this.opts.folderService.deleteAssignment(workflow.id);
+      this.commit({ pendingDeleteWorkflowId: null });
+      await this.refreshData();
+    });
+  }
+
+  reconcileOrphans(candidateIds: string[]): Promise<boolean> {
+    return this.runMutation('reconcileOrphans', async () => {
+      const res = await this.opts.folderService.reconcile(candidateIds);
+      if (res.removedWorkflowIds.length > 0) {
+        const removed = new Set(res.removedWorkflowIds);
+        this.commit({
+          assignments: this.raw.assignments.filter((a) => !removed.has(a.workflowId)),
+          pins: this.raw.pins.filter(
+            (p) => !(p.targetType === 'workflow' && removed.has(p.targetId)),
+          ),
+        });
+      }
+    });
+  }
+
+  saveSmartGroup(name: string, rule: SmartGroupRule, existingId?: string): Promise<boolean> {
+    return this.runMutation('saveSmartGroup', async () => {
+      if (existingId) {
+        const updated = await this.opts.folderService.updateSmartGroup(existingId, { name, rule });
+        this.commit({
+          smartGroups: this.raw.smartGroups.map((g) => (g.id === existingId ? updated : g)),
+          modal: { kind: 'none' },
+        });
+      } else {
+        const created = await this.opts.folderService.createSmartGroup({ name, rule });
+        this.commit({
+          smartGroups: [...this.raw.smartGroups, created],
+          modal: { kind: 'none' },
+        });
+      }
+    });
+  }
+
+  deleteSmartGroup(id: string): Promise<boolean> {
+    return this.runMutation('deleteSmartGroup', async () => {
+      await this.opts.folderService.deleteSmartGroup(id);
+      const nextView =
+        this.raw.activeView.kind === 'smart-group' && this.raw.activeView.groupId === id
+          ? ({ kind: 'all' } as const)
+          : this.raw.activeView;
+      this.commit({
+        smartGroups: this.raw.smartGroups.filter((g) => g.id !== id),
+        activeView: nextView,
+        modal: { kind: 'none' },
+      });
+    });
+  }
+
+  bulkMove(workflowIds: string[], folderId: string | null): Promise<boolean> {
+    return this.runMutation('bulkMove', async () => {
+      await this.opts.folderService.bulkAssign(workflowIds, folderId);
+      const boot = await this.opts.folderService.bootstrap();
+      this.commit({
+        assignments: boot.assignments,
+        modal: { kind: 'none' },
+      });
+    });
+  }
+
+  bulkArchive(workflowIds: string[], archive: boolean): Promise<boolean> {
+    return this.runMutation('bulkArchive', async () => {
+      const byId = this.snapshot.workflowsById;
+      for (const id of workflowIds) {
+        const wf = byId.get(id);
+        if (!wf) continue;
+        if (archive && !wf.isArchived) await this.opts.n8nHost.archiveWorkflow(wf);
+        if (!archive && wf.isArchived) await this.opts.n8nHost.unarchiveWorkflow(wf.id);
+      }
+      this.commit({ modal: { kind: 'none' } });
+      await this.refreshData();
+    });
+  }
+
+  bulkAddTag(workflowIds: string[], tagName: string): Promise<boolean> {
+    return this.runMutation('bulkAddTag', async () => {
+      const [tagId] = await this.resolveTagIdsByName([tagName]);
+      if (!tagId) return;
+      const byId = this.snapshot.workflowsById;
+      for (const id of workflowIds) {
+        const wf = byId.get(id);
+        if (!wf) continue;
+        const nextIds = Array.from(new Set([...wf.tags.map((t) => t.id), tagId]));
+        await this.opts.n8nHost.setWorkflowTags(wf.id, nextIds);
+      }
+      this.commit({ modal: { kind: 'none' } });
+      await this.refreshData();
+    });
+  }
+
+  saveWorkflowTags(workflow: WorkflowSummary, tagNames: string[]): Promise<boolean> {
+    return this.runMutation('saveWorkflowTags', async () => {
+      const ids = await this.resolveTagIdsByName(tagNames);
+      await this.opts.n8nHost.setWorkflowTags(workflow.id, ids);
+      this.commit({ modal: { kind: 'none' } });
+      await this.refreshData();
+    });
+  }
+}

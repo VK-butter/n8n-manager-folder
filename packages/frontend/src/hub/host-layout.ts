@@ -1,6 +1,6 @@
 // The only file of the hub that knows n8n's page: its sidebar, dialogs, menus and theme. It never changes a node of n8n's.
 import { h, render } from 'preact';
-import { HUB_ENTRY_ATTR, HUB_HOST_ATTR, injectShadowStyles, isAuthenticatedAppPath } from '../host/version-and-anchors.js';
+import { HUB_ENTRY_ATTR, HUB_HOST_ATTR, injectShadowStyles, isAuthenticatedAppPath } from '../host/host-runtime.js';
 import { ActopusMark } from '../ui/Icons.js';
 
 const HOME_ITEM = '[data-test-id="project-home-menu-item"]';

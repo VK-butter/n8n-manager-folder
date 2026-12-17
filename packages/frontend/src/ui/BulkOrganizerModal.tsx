@@ -1,56 +1,60 @@
 import { useState } from 'preact/hooks';
+import type { FolderModalController, FolderModalSnapshot } from '../domain/folder-modal-controller.js';
 import { X } from './Icons.js';
-import { buildFolderPathLabel, type PluginState } from './state.js';
 
 interface BulkOrganizerModalProps {
-  state: PluginState;
-  onClose: () => void;
-  onBulkMove: (workflowIds: string[], folderId: string | null) => Promise<void>;
-  onBulkArchive: (workflowIds: string[], archive: boolean) => Promise<void>;
-  onBulkAddTag: (workflowIds: string[], tagName: string) => Promise<void>;
+  snapshot: FolderModalSnapshot;
+  controller: FolderModalController;
 }
 
-export function BulkOrganizerModal({
-  state,
-  onClose,
-  onBulkMove,
-  onBulkArchive,
-  onBulkAddTag,
-}: BulkOrganizerModalProps) {
+export function BulkOrganizerModal({ snapshot, controller }: BulkOrganizerModalProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [targetFolderId, setTargetFolderId] = useState<string>('');
   const [tagName, setTagName] = useState('');
-  const [busy, setBusy] = useState(false);
 
-  const visible = state.workflows.filter((w) => state.prefs.showArchived || !w.isArchived);
+  const visible = snapshot.workflows.filter((w) => snapshot.prefs.showArchived || !w.isArchived);
   const selectedSet = new Set(selectedIds);
+  const busy = snapshot.busyAction !== null;
 
   const toggle = (id: string) => {
     setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
   };
 
-  const run = async (fn: () => Promise<void>) => {
-    if (selectedIds.length === 0 || busy) return;
-    setBusy(true);
-    try {
-      await fn();
-      onClose();
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
-    <div class="fm-backdrop" onClick={onClose}>
+    <div class="fm-backdrop" onClick={() => controller.closeModal()}>
       <div class="fm-modal" data-testid="fm-bulk-modal" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3 style={{ margin: 0 }}>Bulk Organizer ({selectedIds.length} selected)</h3>
-          <button type="button" class="fm-icon-btn" aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            class="fm-icon-btn"
+            aria-label="Close"
+            onClick={() => controller.closeModal()}
+          >
             <X size={15} />
           </button>
         </div>
+
+        {snapshot.error && (
+          <div
+            class="fm-banner"
+            role="alert"
+            data-testid="fm-error-banner"
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}
+          >
+            <span>{snapshot.error}</span>
+            <button
+              type="button"
+              class="fm-icon-btn"
+              aria-label="Dismiss error"
+              onClick={() => controller.dismissError()}
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
 
         <div style={{ display: 'flex', gap: '8px' }}>
           <button
@@ -102,9 +106,9 @@ export function BulkOrganizerModal({
             onChange={(e) => setTargetFolderId((e.target as HTMLSelectElement).value)}
           >
             <option value="">Unassigned</option>
-            {state.folders.map((f) => (
+            {snapshot.folders.map((f) => (
               <option key={f.id} value={f.id}>
-                {buildFolderPathLabel(f.id, state.folders)}
+                {snapshot.folderPathById.get(f.id) ?? f.name}
               </option>
             ))}
           </select>
@@ -112,7 +116,7 @@ export function BulkOrganizerModal({
             type="button"
             class="fm-btn fm-btn-primary"
             disabled={busy || selectedIds.length === 0}
-            onClick={() => void run(() => onBulkMove(selectedIds, targetFolderId || null))}
+            onClick={() => void controller.bulkMove(selectedIds, targetFolderId || null)}
           >
             Move Selected
           </button>
@@ -129,7 +133,7 @@ export function BulkOrganizerModal({
             type="button"
             class="fm-btn"
             disabled={busy || selectedIds.length === 0 || !tagName.trim()}
-            onClick={() => void run(() => onBulkAddTag(selectedIds, tagName.trim()))}
+            onClick={() => void controller.bulkAddTag(selectedIds, tagName.trim())}
           >
             Add Tag
           </button>
@@ -140,7 +144,7 @@ export function BulkOrganizerModal({
             type="button"
             class="fm-btn"
             disabled={busy || selectedIds.length === 0}
-            onClick={() => void run(() => onBulkArchive(selectedIds, true))}
+            onClick={() => void controller.bulkArchive(selectedIds, true)}
           >
             Archive Selected
           </button>
@@ -148,7 +152,7 @@ export function BulkOrganizerModal({
             type="button"
             class="fm-btn"
             disabled={busy || selectedIds.length === 0}
-            onClick={() => void run(() => onBulkArchive(selectedIds, false))}
+            onClick={() => void controller.bulkArchive(selectedIds, false)}
           >
             Unarchive Selected
           </button>

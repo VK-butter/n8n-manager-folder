@@ -4,15 +4,18 @@ import {
   detectHostVersion,
   FALLBACK_TOAST_ATTR,
   GracefulFallbackController,
+  injectShadowStyles,
   isAuthenticatedAppPath,
   MASCOT_HOST_ATTR,
   PORTAL_HOST_ATTR,
-} from '../src/host/version-and-anchors.js';
+  subscribeExternalHook,
+} from '../src/host/host-runtime.js';
 
-describe('Host version detection, route filtering & Graceful Fallback', () => {
+describe('Host UI runtime: version detection, CSP styles, hooks & Graceful Fallback', () => {
   beforeEach(() => {
     document.head.innerHTML = '';
     document.body.innerHTML = '';
+    delete (window as { n8nExternalHooks?: unknown }).n8nExternalHooks;
     const store = new Map<string, string>();
     const memoryStorage: Storage = {
       get length() {
@@ -32,6 +35,7 @@ describe('Host version detection, route filtering & Graceful Fallback', () => {
   });
 
   afterEach(() => {
+    delete (window as { n8nExternalHooks?: unknown }).n8nExternalHooks;
     vi.restoreAllMocks();
   });
 
@@ -58,7 +62,33 @@ describe('Host version detection, route filtering & Graceful Fallback', () => {
     expect(isAuthenticatedAppPath('/setup')).toBe(false);
   });
 
-  it('detaches portal and mascot hosts and shows once-per-version dismissible toast on fallback', () => {
+  it('falls back to a nonce-stamped <style> tag when adoptedStyleSheets fails', () => {
+    const host = document.createElement('div');
+    const shadow = host.attachShadow({ mode: 'open' });
+    Object.defineProperty(shadow, 'adoptedStyleSheets', {
+      configurable: true,
+      get: () => [],
+      set: () => {
+        throw new Error('adoptedStyleSheets blocked');
+      },
+    });
+
+    injectShadowStyles(shadow, '.box { color: red; }', 'nonce-123');
+    const styleEl = shadow.querySelector('style');
+    expect(styleEl).not.toBeNull();
+    expect(styleEl?.nonce).toBe('nonce-123');
+    expect(styleEl?.textContent).toContain('.box { color: red; }');
+  });
+
+  it('subscribes and cleanly unsubscribes external hooks', () => {
+    const spy = vi.fn();
+    const unsubscribe = subscribeExternalHook('main', 'routeChange', spy);
+    expect(window.n8nExternalHooks?.main?.routeChange).toHaveLength(1);
+    unsubscribe();
+    expect(window.n8nExternalHooks?.main?.routeChange).toHaveLength(0);
+  });
+
+  it('detaches portal and mascot hosts, exposes toast rect, and shows once-per-version dismissible toast on fallback', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const sentryB64 = btoa(JSON.stringify({ release: 'n8n@4.0.0' }));
     document.head.innerHTML = `<meta name="n8n:config:sentry" content="${sentryB64}">`;
@@ -83,6 +113,7 @@ describe('Host version detection, route filtering & Graceful Fallback', () => {
     const dismissBtn = toastHost!.shadowRoot!.querySelector('button')!;
     dismissBtn.click();
     expect(document.querySelector(`[${FALLBACK_TOAST_ATTR}]`)).toBeNull();
+    expect(ctrl1.getToastRect()).toBeNull();
 
     // Subsequent fallback on the same n8n version stays dismissed
     const ctrl2 = new GracefulFallbackController(version, '');

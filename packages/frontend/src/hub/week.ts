@@ -1,4 +1,5 @@
-import type { WorkflowAssignment, WorkflowSummary } from '@n8n-fm/shared';
+import type { WorkflowAssignment } from '@n8n-fm/shared';
+import type { WorkflowSummary } from '../domain/workflows.js';
 import type { WorkflowTriggers } from '../host/n8n-client.js';
 import { parseCron, readScheduleRules, type ScheduleRule } from './schedule-rules.js';
 

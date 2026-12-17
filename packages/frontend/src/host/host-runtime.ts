@@ -14,6 +14,8 @@ export const HUB_ENTRY_ATTR = 'data-n8n-command-hub-entry';
 export const HUB_HOST_ATTR = 'data-n8n-command-hub-host';
 export const FALLBACK_TOAST_ATTR = 'data-n8n-folder-fallback-toast';
 
+export type ExternalHookFn = (store: unknown, metadata?: unknown) => void;
+
 export function readCspNonce(): string {
   const meta = document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"]');
   if (meta?.nonce) return meta.nonce;
@@ -90,9 +92,27 @@ export function injectShadowStyles(shadowRoot: ShadowRoot, cssText: string, nonc
   shadowRoot.appendChild(style);
 }
 
+export function subscribeExternalHook(
+  group: string,
+  name: string,
+  handler: ExternalHookFn,
+): () => void {
+  const hooks = (window.n8nExternalHooks ??= {});
+  const groupHooks = (hooks[group] ??= {});
+  const list = (groupHooks[name] ??= []);
+  list.push(handler);
+  return () => {
+    const current = window.n8nExternalHooks?.[group]?.[name];
+    if (!current) return;
+    const idx = current.indexOf(handler);
+    if (idx !== -1) current.splice(idx, 1);
+  };
+}
+
 export class GracefulFallbackController {
   private triggered = false;
   private cleanups: Array<() => void> = [];
+  private toastEl: HTMLElement | null = null;
 
   constructor(private readonly versionInfo: HostVersionInfo, private readonly nonce: string) {}
 
@@ -102,6 +122,12 @@ export class GracefulFallbackController {
 
   registerCleanup(fn: () => void): void {
     this.cleanups.push(fn);
+  }
+
+  getToastRect(): DOMRect | null {
+    if (!this.toastEl || !this.toastEl.isConnected) return null;
+    const rect = this.toastEl.getBoundingClientRect();
+    return rect.width && rect.height ? rect : null;
   }
 
   trigger(reason: string, options?: { forceToast?: boolean }): void {
@@ -134,6 +160,7 @@ export class GracefulFallbackController {
     }
 
     document.querySelectorAll(`[${FALLBACK_TOAST_ATTR}]`).forEach((n) => n.remove());
+    this.toastEl = null;
     if (!document.body) return;
 
     const host = document.createElement('div');
@@ -201,6 +228,7 @@ export class GracefulFallbackController {
           dismissedFallbackVersions: [...latest.dismissedFallbackVersions, versionKey],
         });
       }
+      this.toastEl = null;
       host.remove();
     });
 
@@ -208,5 +236,6 @@ export class GracefulFallbackController {
     wrap.appendChild(closeBtn);
     shadow.appendChild(wrap);
     document.body.appendChild(host);
+    this.toastEl = wrap;
   }
 }

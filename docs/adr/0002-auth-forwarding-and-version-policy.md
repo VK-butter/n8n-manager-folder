@@ -16,7 +16,7 @@ The **Folder Service** runs as a same-origin sidecar alongside self-hosted n8n C
 2. **DOM-Anchor-First Version Compatibility Policy**:
    - **No hard major-version block:** The embedded bundle does **not** reject `n8n@4.x` or unverified minor versions solely by semver number.
    - **Dialect adaptation via `<meta name="n8n:config:sentry">`:** Read `release` (`n8n@X.Y.Z`) synchronously to choose optimal REST dialects (e.g., `GET /rest/workflows/:id/exists` vs `GET /rest/workflows/:id` on `2.0.x`, `POST /:id/activate` payload fields), degrading individual optional parity actions if an endpoint returns `404`/`422`.
-   - **Deterministic Graceful Fallback:** On sidebar-bearing routes, run a bounded (5s) DOM anchor check verifying `#side-menu`, `#side-menu.closest('#sidebar')`, and `:scope > #content`. If anchors fail or an unhandled exception occurs inside any hook/render boundary, immediately strip `data-n8n-fm-hidden`, detach all plugin Shadow Hosts and observers, emit one `console.warn`, and render a small once-per-version dismissible corner toast (persisted in `localStorage`).
+   - **Deterministic Graceful Fallback:** `#side-menu` / `#sidebar` / `#content` DOM anchor checks were retired when [ADR-0004](./0004-frontend-bundle-and-shadow-dom.md) replaced native DOM injection with the floating **Folder Modal**. **Graceful Fallback** now triggers on unhandled runtime/render errors (or explicit simulation), immediately detaching all plugin Shadow Hosts and observers, emitting one `console.warn`, and rendering a small once-per-version dismissible corner toast (persisted in `localStorage`).
 
 ## Consequences
 

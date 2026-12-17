@@ -2,7 +2,7 @@ import type { VNode } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ManagedFolder } from '@n8n-fm/shared';
 import { Search, X } from '../ui/Icons.js';
-import { buildFolderPathLabel } from '../ui/state.js';
+import { buildFolderPathLabel } from '../domain/folder-paths.js';
 import { byName, HourDetail, Switch, type FolderLook } from './HourDetail.js';
 import { pad } from './schedule-rules.js';
 import { nextRun, placeWeek, zonedNow, type ListedJob, type ScheduleJob } from './week.js';

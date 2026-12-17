@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { WorkflowSummary } from '@n8n-fm/shared';
+import type { WorkflowSummary } from '../src/domain/workflows.js';
 import { N8nRestClient } from '../src/host/n8n-client.js';
 
 type Row = Record<string, unknown>;

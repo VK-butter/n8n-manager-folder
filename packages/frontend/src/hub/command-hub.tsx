@@ -1,8 +1,8 @@
 import { Component, render, type ComponentChildren } from 'preact';
-import type { WorkflowSummary } from '@n8n-fm/shared';
+import type { FolderModalSnapshot } from '../domain/folder-modal-controller.js';
+import type { WorkflowSummary } from '../domain/workflows.js';
 import type { N8nRestClient, TriggerNode } from '../host/n8n-client.js';
-import { HUB_HOST_ATTR, injectShadowStyles } from '../host/version-and-anchors.js';
-import type { PluginState } from '../ui/state.js';
+import { HUB_HOST_ATTR, injectShadowStyles } from '../host/host-runtime.js';
 import { contained, isFocusLost, isForHost, mountSidebarEntry, warn, watchHostTheme, watchPageArea } from './host-layout.js';
 import hubCss from './hub.css?inline';
 import { readScheduleRules } from './schedule-rules.js';
@@ -12,7 +12,7 @@ import { buildJobs, usableZone } from './week.js';
 export interface CommandHubDeps {
   nonce: string;
   n8nApi: Pick<N8nRestClient, 'listTriggers' | 'getInstanceTimezone' | 'getPublished'>;
-  shared(): Pick<PluginState, 'workflows' | 'folders' | 'assignments' | 'error'>;
+  shared(): Pick<FolderModalSnapshot, 'workflows' | 'folders' | 'assignments' | 'error'>;
   refreshShared(): Promise<void>; // ends after a refresh that started with or after this call; never rejects
   switchWorkflow(workflow: WorkflowSummary, on: boolean, versionId?: string): Promise<void>;
   openWorkflow(id: string): void;

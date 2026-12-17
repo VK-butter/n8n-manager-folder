@@ -9,13 +9,13 @@ The **Folder Service** must deploy effortlessly as a single self-contained Docke
 ## Decision
 
 1. **Backend Runtime & Packaging**:
-   - **Node.js 22+ + TypeScript + Fastify** in a single `pnpm` monorepo (`packages/shared`, `packages/server`, `packages/frontend`).
+   - **Node.js 22+ + TypeScript + Fastify** in a `pnpm` monorepo (`packages/shared`, `packages/server`, `packages/frontend`, plus `packages/mascot` bundled into `plugin.js` per [ADR-0004](./0004-frontend-bundle-and-shadow-dom.md)).
    - Packaged both as a single multi-stage `node:22-alpine` Docker image and as a directly runnable Node CLI (`node packages/server/dist/index.js`) for native non-Docker hosts.
-   - Shares TypeScript domain models, Smart Group rule evaluation, and Zod request schemas via `packages/shared`.
+   - `packages/shared` holds the single-source wire contract (Zod request schemas and schema-derived types), while frontend-only **Smart Group** evaluation and **Relation Map** logic live in `packages/frontend`.
    - Serves both `/_folder-manager/api/*` and `/_folder-manager/plugin.js` (with ETag and `Cache-Control: no-cache`) from one process.
 
 2. **Storage Adapter (`FolderStore`) & Schema**:
-   - All persistence passes through an async `FolderStore` interface (`packages/server/src/store/folder-store.ts`).
+   - All persistence passes through an async `FolderStore` interface (`packages/server/src/store/folder-store.ts`). `FolderStore` emits HTTP-free domain error codes (`StoreError`) while HTTP status mapping lives in the HTTP route adapter.
    - **`SqliteFolderStore` (default):** Uses Node's built-in `node:sqlite` (`DatabaseSync`, zero native C++ addon compilation across Linux/macOS/Windows) in WAL mode (`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;`) stored at `SQLITE_PATH` (default `/data/folder-manager.db`).
    - **`PostgresFolderStore` (optional post-PoC adapter):** Selected via `STORAGE_DRIVER=postgres` + `DATABASE_URL`, isolated inside its own PostgreSQL schema (`n8n_folder_manager`) so shared PostgreSQL instances remain strictly isolated from n8n's tables. Skeleton defined in PoC; full driver & integration deferred per Map #1.
    - Forward-only numbered SQL migrations (`001_init.sql`, tracked in `schema_migrations`) run automatically on startup.

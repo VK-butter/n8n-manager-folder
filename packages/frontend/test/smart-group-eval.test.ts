@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { smartGroupRuleSchema } from '@n8n-fm/shared';
 import {
   BUILTIN_SMART_GROUPS,
   deriveWorkflowPrefillFromRule,
   evaluateSmartGroup,
-} from '../src/smart-group-eval.js';
-import { smartGroupRuleSchema } from '../src/schemas.js';
+} from '../src/domain/smart-group-eval.js';
 
 const sampleWorkflows = [
   {
@@ -54,17 +54,17 @@ describe('evaluateSmartGroup', () => {
           tagsNone: ['temp'],
           nameRegex: 'orders$',
         },
-        w
-      )
+        w,
+      ),
     );
     expect(matched.map((w) => w.id)).toEqual(['w1']);
 
     // Invalid regex safely evaluates to false without throwing
     expect(
-      evaluateSmartGroup({ status: 'any', nameRegex: '[invalid(' }, sampleWorkflows[0])
+      evaluateSmartGroup({ status: 'any', nameRegex: '[invalid(' }, sampleWorkflows[0]),
     ).toBe(false);
     expect(smartGroupRuleSchema.safeParse({ status: 'any', nameRegex: '[invalid(' }).success).toBe(
-      false
+      false,
     );
   });
 
@@ -74,14 +74,14 @@ describe('evaluateSmartGroup', () => {
         status: 'any',
         namePrefix: 'lib__',
         tagsAll: ['shared', 'core'],
-      })
+      }),
     ).toEqual({ namePrefix: 'lib__', tagNames: ['shared', 'core'] });
 
     expect(
       deriveWorkflowPrefillFromRule({
         status: 'published',
         tagsAny: ['env:prod', 'env:staging'],
-      })
+      }),
     ).toEqual({ namePrefix: '', tagNames: ['env:prod'] });
   });
 });

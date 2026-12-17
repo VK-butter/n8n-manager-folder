@@ -137,7 +137,7 @@ export class SqliteFolderStore implements FolderStore {
 
   private getDb(): DatabaseSyncType {
     if (!this.db) {
-      throw new StoreError('STORE_NOT_INITIALIZED', 500, 'SqliteFolderStore is not initialized');
+      throw new StoreError('STORE_NOT_INITIALIZED', 'SqliteFolderStore is not initialized');
     }
     return this.db;
   }
@@ -161,14 +161,14 @@ export class SqliteFolderStore implements FolderStore {
     const seen = new Set<string>();
     while (cursor !== null) {
       if (seen.has(cursor)) {
-        throw new StoreError('CYCLE_DETECTED', 400, 'Folder hierarchy contains a cycle');
+        throw new StoreError('CYCLE_DETECTED', 'Folder hierarchy contains a cycle');
       }
       seen.add(cursor);
       const row = db
         .prepare('SELECT id, parent_id FROM folders WHERE id = ?')
         .get(cursor) as { id: string; parent_id: string | null } | undefined;
       if (!row) {
-        throw new StoreError('PARENT_NOT_FOUND', 404, `Parent folder ${cursor} not found`);
+        throw new StoreError('PARENT_NOT_FOUND', `Parent folder ${cursor} not found`);
       }
       depth += 1;
       cursor = row.parent_id;
@@ -176,11 +176,10 @@ export class SqliteFolderStore implements FolderStore {
     return depth;
   }
 
-  private getMaxSubtreeDepth(db: DatabaseSyncType, rootId: string): number {
-    const rows = db.prepare('SELECT id, parent_id FROM folders').all() as Array<{
-      id: string;
-      parent_id: string | null;
-    }>;
+  private getMaxSubtreeDepthFromRows(
+    rows: Array<{ id: string; parent_id: string | null }>,
+    rootId: string
+  ): number {
     const childrenMap = new Map<string, string[]>();
     for (const r of rows) {
       if (r.parent_id) {
@@ -215,7 +214,6 @@ export class SqliteFolderStore implements FolderStore {
       if (parentDepth + 1 > MAX_FOLDER_DEPTH) {
         throw new StoreError(
           'MAX_DEPTH_EXCEEDED',
-          400,
           `Maximum folder depth of ${MAX_FOLDER_DEPTH} exceeded`
         );
       }
@@ -237,39 +235,45 @@ export class SqliteFolderStore implements FolderStore {
         .prepare('SELECT * FROM folders WHERE id = ?')
         .get(id) as unknown as FolderRow | undefined;
       if (!existing) {
-        throw new StoreError('FOLDER_NOT_FOUND', 404, `Folder ${id} not found`);
+        throw new StoreError('FOLDER_NOT_FOUND', `Folder ${id} not found`);
       }
 
       const nextParentId = input.parentId !== undefined ? input.parentId : existing.parent_id;
       if (nextParentId === id) {
-        throw new StoreError('CYCLE_DETECTED', 400, 'A folder cannot be its own parent');
+        throw new StoreError('CYCLE_DETECTED', 'A folder cannot be its own parent');
       }
 
       if (nextParentId !== null) {
+        const allRows = db.prepare('SELECT id, parent_id FROM folders').all() as Array<{
+          id: string;
+          parent_id: string | null;
+        }>;
+        const parentById = new Map(allRows.map((r) => [r.id, r.parent_id]));
         let cursor: string | null = nextParentId;
+        let parentDepth = 0;
+        const seen = new Set<string>();
         while (cursor !== null) {
           if (cursor === id) {
             throw new StoreError(
               'CYCLE_DETECTED',
-              400,
               'Cannot move a folder inside one of its descendants'
             );
           }
-          const parent = db
-            .prepare('SELECT id, parent_id FROM folders WHERE id = ?')
-            .get(cursor) as { id: string; parent_id: string | null } | undefined;
-          if (!parent) {
-            throw new StoreError('PARENT_NOT_FOUND', 404, `Parent folder ${cursor} not found`);
+          if (seen.has(cursor)) {
+            throw new StoreError('CYCLE_DETECTED', 'Folder hierarchy contains a cycle');
           }
-          cursor = parent.parent_id;
+          if (!parentById.has(cursor)) {
+            throw new StoreError('PARENT_NOT_FOUND', `Parent folder ${cursor} not found`);
+          }
+          seen.add(cursor);
+          parentDepth += 1;
+          cursor = parentById.get(cursor) ?? null;
         }
 
-        const parentDepth = this.getDepthOfParent(db, nextParentId);
-        const subtreeHeight = this.getMaxSubtreeDepth(db, id);
+        const subtreeHeight = this.getMaxSubtreeDepthFromRows(allRows, id);
         if (parentDepth + subtreeHeight > MAX_FOLDER_DEPTH) {
           throw new StoreError(
             'MAX_DEPTH_EXCEEDED',
-            400,
             `Moving folder would exceed max depth of ${MAX_FOLDER_DEPTH}`
           );
         }
@@ -299,7 +303,7 @@ export class SqliteFolderStore implements FolderStore {
         .prepare('SELECT * FROM folders WHERE id = ?')
         .get(id) as unknown as FolderRow | undefined;
       if (!existing) {
-        throw new StoreError('FOLDER_NOT_FOUND', 404, `Folder ${id} not found`);
+        throw new StoreError('FOLDER_NOT_FOUND', `Folder ${id} not found`);
       }
 
       const childUpdate = db
@@ -350,7 +354,7 @@ export class SqliteFolderStore implements FolderStore {
 
       const folder = db.prepare('SELECT id FROM folders WHERE id = ?').get(folderId);
       if (!folder) {
-        throw new StoreError('FOLDER_NOT_FOUND', 404, `Folder ${folderId} not found`);
+        throw new StoreError('FOLDER_NOT_FOUND', `Folder ${folderId} not found`);
       }
 
       const now = new Date().toISOString();
@@ -374,7 +378,7 @@ export class SqliteFolderStore implements FolderStore {
       if (input.folderId !== null) {
         const folder = db.prepare('SELECT id FROM folders WHERE id = ?').get(input.folderId);
         if (!folder) {
-          throw new StoreError('FOLDER_NOT_FOUND', 404, `Folder ${input.folderId} not found`);
+          throw new StoreError('FOLDER_NOT_FOUND', `Folder ${input.folderId} not found`);
         }
       }
 
@@ -440,7 +444,7 @@ export class SqliteFolderStore implements FolderStore {
       if (input.targetType === 'folder') {
         const folder = db.prepare('SELECT id FROM folders WHERE id = ?').get(input.targetId);
         if (!folder) {
-          throw new StoreError('FOLDER_NOT_FOUND', 404, `Folder ${input.targetId} not found`);
+          throw new StoreError('FOLDER_NOT_FOUND', `Folder ${input.targetId} not found`);
         }
       }
 
@@ -520,7 +524,7 @@ export class SqliteFolderStore implements FolderStore {
         .prepare('SELECT * FROM smart_groups WHERE id = ?')
         .get(id) as unknown as SmartGroupRow | undefined;
       if (!existing) {
-        throw new StoreError('SMART_GROUP_NOT_FOUND', 404, `Smart Group ${id} not found`);
+        throw new StoreError('SMART_GROUP_NOT_FOUND', `Smart Group ${id} not found`);
       }
 
       const now = new Date().toISOString();

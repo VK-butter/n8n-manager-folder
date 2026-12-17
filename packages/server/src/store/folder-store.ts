@@ -12,10 +12,19 @@ import type {
   WorkflowAssignment,
 } from '@n8n-fm/shared';
 
+export type StoreErrorCode =
+  | 'STORE_NOT_INITIALIZED'
+  | 'FOLDER_NOT_FOUND'
+  | 'PARENT_NOT_FOUND'
+  | 'CYCLE_DETECTED'
+  | 'MAX_DEPTH_EXCEEDED'
+  | 'SMART_GROUP_NOT_FOUND'
+  | 'INVALID_CONFIG'
+  | 'POSTGRES_NOT_IMPLEMENTED';
+
 export class StoreError extends Error {
   constructor(
-    public readonly code: string,
-    public readonly statusCode: number,
+    public readonly code: StoreErrorCode,
     message: string
   ) {
     super(message);

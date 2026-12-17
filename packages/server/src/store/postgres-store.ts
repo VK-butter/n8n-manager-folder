@@ -27,33 +27,32 @@ export class PostgresFolderStore implements FolderStore {
   private notImplemented(): never {
     throw new StoreError(
       'POSTGRES_NOT_IMPLEMENTED',
-      501,
       `PostgresFolderStore (${this.schema}) is reserved for post-PoC implementation; use STORAGE_DRIVER=sqlite`
     );
   }
 
   async init(): Promise<void> {
     if (!this.connectionString) {
-      throw new StoreError('INVALID_CONFIG', 500, 'DATABASE_URL is required for postgres driver');
+      throw new StoreError('INVALID_CONFIG', 'DATABASE_URL is required for postgres driver');
     }
     this.notImplemented();
   }
 
   async close(): Promise<void> {}
-  listFolders(): Promise<ManagedFolder[]> { return this.notImplemented(); }
-  createFolder(_input: CreateFolderInput): Promise<ManagedFolder> { return this.notImplemented(); }
-  updateFolder(_id: string, _input: UpdateFolderInput): Promise<ManagedFolder> { return this.notImplemented(); }
-  deleteFolder(_id: string): Promise<DeleteFolderResult> { return this.notImplemented(); }
-  listAssignments(): Promise<WorkflowAssignment[]> { return this.notImplemented(); }
-  assignWorkflow(_workflowId: string, _folderId: string | null): Promise<WorkflowAssignment | null> { return this.notImplemented(); }
-  bulkAssignWorkflows(_input: BulkAssignInput): Promise<WorkflowAssignment[]> { return this.notImplemented(); }
-  removeMissingWorkflows(_workflowIds: string[]): Promise<string[]> { return this.notImplemented(); }
-  listPins(_userId: string): Promise<PinnedItem[]> { return this.notImplemented(); }
-  createPin(_userId: string, _input: CreatePinInput): Promise<PinnedItem> { return this.notImplemented(); }
-  deletePin(_userId: string, _pinId: string): Promise<boolean> { return this.notImplemented(); }
-  reorderPins(_userId: string, _orderedIds: string[]): Promise<PinnedItem[]> { return this.notImplemented(); }
-  listSmartGroups(): Promise<SmartGroup[]> { return this.notImplemented(); }
-  createSmartGroup(_input: CreateSmartGroupInput): Promise<SmartGroup> { return this.notImplemented(); }
-  updateSmartGroup(_id: string, _input: UpdateSmartGroupInput): Promise<SmartGroup> { return this.notImplemented(); }
-  deleteSmartGroup(_id: string): Promise<boolean> { return this.notImplemented(); }
+  async listFolders(): Promise<ManagedFolder[]> { return this.notImplemented(); }
+  async createFolder(_input: CreateFolderInput): Promise<ManagedFolder> { return this.notImplemented(); }
+  async updateFolder(_id: string, _input: UpdateFolderInput): Promise<ManagedFolder> { return this.notImplemented(); }
+  async deleteFolder(_id: string): Promise<DeleteFolderResult> { return this.notImplemented(); }
+  async listAssignments(): Promise<WorkflowAssignment[]> { return this.notImplemented(); }
+  async assignWorkflow(_workflowId: string, _folderId: string | null): Promise<WorkflowAssignment | null> { return this.notImplemented(); }
+  async bulkAssignWorkflows(_input: BulkAssignInput): Promise<WorkflowAssignment[]> { return this.notImplemented(); }
+  async removeMissingWorkflows(_workflowIds: string[]): Promise<string[]> { return this.notImplemented(); }
+  async listPins(_userId: string): Promise<PinnedItem[]> { return this.notImplemented(); }
+  async createPin(_userId: string, _input: CreatePinInput): Promise<PinnedItem> { return this.notImplemented(); }
+  async deletePin(_userId: string, _pinId: string): Promise<boolean> { return this.notImplemented(); }
+  async reorderPins(_userId: string, _orderedIds: string[]): Promise<PinnedItem[]> { return this.notImplemented(); }
+  async listSmartGroups(): Promise<SmartGroup[]> { return this.notImplemented(); }
+  async createSmartGroup(_input: CreateSmartGroupInput): Promise<SmartGroup> { return this.notImplemented(); }
+  async updateSmartGroup(_id: string, _input: UpdateSmartGroupInput): Promise<SmartGroup> { return this.notImplemented(); }
+  async deleteSmartGroup(_id: string): Promise<boolean> { return this.notImplemented(); }
 }

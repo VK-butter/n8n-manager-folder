@@ -55,3 +55,7 @@ _Avoid_: assistant, chatbot, avatar, pet
 **Graceful Fallback**:
 The automatic safety state in which the extension restores native Host UI visibility, detaches all plugin mounts and observers, and shows a small once-per-version dismissible notice when DOM anchors fail or an unhandled runtime error occurs.
 _Avoid_: crash handler, safe mode, bypass
+
+**Relation Map**:
+An interactive 2.5D isometric diagram inside the Folder Modal showing workflow calls, error-workflow links, data tables, and credentials for the active view.
+_Avoid_: dependency chart, flow canvas, node graph

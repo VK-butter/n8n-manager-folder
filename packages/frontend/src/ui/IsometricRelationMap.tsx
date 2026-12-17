@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { RelationGraphEdge, RelationGraphNode, RelationGraphResult } from '@n8n-fm/shared';
+import {
+  computeIsometricLayout,
+  getBlockFaces,
+  isoProject,
+  type ProjectedNode,
+  type RelationGraphEdge,
+  type RelationGraphNode,
+  type RelationGraphResult,
+} from '../domain/relation-graph.js';
 import { Database, ExternalLink, KeyRound, Pause, Play, RotateCcw, ZoomIn, ZoomOut } from './Icons.js';
 
 interface IsometricRelationMapProps {
@@ -14,15 +22,6 @@ interface IsometricRelationMapProps {
   dataTableCount: number;
   credentialCount: number;
   mode: 'split' | 'map';
-}
-
-interface ProjectedNode {
-  node: RelationGraphNode;
-  gx: number;
-  gy: number;
-  sx: number;
-  sy: number;
-  depth: number;
 }
 
 const EDGE_META: Record<
@@ -55,49 +54,9 @@ const EDGE_META: Record<
   },
 };
 
-function isoProject(gx: number, gy: number, z = 0): { x: number; y: number } {
-  const kx = 74;
-  const ky = 37;
-  return {
-    x: (gx - gy) * kx,
-    y: (gx + gy) * ky - z,
-  };
-}
-
 function truncateLabel(name: string, max = 20): string {
   if (name.length <= max) return name;
   return `${name.slice(0, max - 1)}…`;
-}
-
-function getBlockFaces(
-  gx: number,
-  gy: number,
-  w: number,
-  d: number,
-  h: number,
-): { top: string; left: string; right: string; cx: number; cy: number } {
-  const hw = w / 2;
-  const hd = d / 2;
-  const p01 = isoProject(gx - hw, gy + hd, 0);
-  const p10 = isoProject(gx + hw, gy - hd, 0);
-  const p11 = isoProject(gx + hw, gy + hd, 0);
-
-  const t00 = isoProject(gx - hw, gy - hd, h);
-  const t10 = isoProject(gx + hw, gy - hd, h);
-  const t11 = isoProject(gx + hw, gy + hd, h);
-  const t01 = isoProject(gx - hw, gy + hd, h);
-  const center = isoProject(gx, gy, h);
-
-  const pts = (arr: Array<{ x: number; y: number }>) =>
-    arr.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-
-  return {
-    top: pts([t00, t10, t11, t01]),
-    left: pts([p01, p11, t11, t01]),
-    right: pts([p10, p11, t11, t10]),
-    cx: center.x,
-    cy: center.y,
-  };
 }
 
 export function IsometricRelationMap(props: IsometricRelationMapProps) {
@@ -139,57 +98,10 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
   const viewHeight = mode === 'map' ? 460 : 300;
 
   // Deterministic centered diamond layout from layered coordinates.
-  const layout = useMemo(() => {
-    const byLayer = new Map<number, RelationGraphNode[]>();
-    let maxLayer = 0;
-    for (const node of graph.nodes) {
-      if (node.layer > maxLayer) maxLayer = node.layer;
-      const list = byLayer.get(node.layer) ?? [];
-      list.push(node);
-      byLayer.set(node.layer, list);
-    }
-
-    const raw: ProjectedNode[] = [];
-    for (const node of graph.nodes) {
-      const bucket = byLayer.get(node.layer) ?? [node];
-      const u = (node.layer - maxLayer / 2) * 1.48;
-      const v = (node.row - (bucket.length - 1) / 2) * 1.38;
-      const p = isoProject(u, v, 14);
-      raw.push({ node, gx: u, gy: v, sx: p.x, sy: p.y, depth: u + v });
-    }
-
-    raw.sort((a, b) => a.depth - b.depth);
-
-    if (raw.length === 0) {
-      return { nodes: raw, fitScale: 1, fitX: viewWidth / 2, fitY: viewHeight / 2 };
-    }
-
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const item of raw) {
-      minX = Math.min(minX, item.sx - 75);
-      maxX = Math.max(maxX, item.sx + 75);
-      minY = Math.min(minY, item.sy - 48);
-      maxY = Math.max(maxY, item.sy + 68);
-    }
-
-    const spanW = Math.max(240, maxX - minX);
-    const spanH = Math.max(150, maxY - minY);
-    const usableW = viewWidth - 130;
-    const usableH = viewHeight - 92;
-    const fitScale = Math.min(1.18, Math.max(0.55, Math.min(usableW / spanW, usableH / spanH)));
-    const midX = (minX + maxX) / 2;
-    const midY = (minY + maxY) / 2;
-
-    return {
-      nodes: raw,
-      fitScale,
-      fitX: viewWidth / 2 - midX * fitScale,
-      fitY: viewHeight * 0.46 - midY * fitScale,
-    };
-  }, [graph.nodes, viewHeight]);
+  const layout = useMemo(
+    () => computeIsometricLayout(graph.nodes, viewWidth, viewHeight),
+    [graph.nodes, viewHeight],
+  );
 
   const nodeById = useMemo(
     () => new Map(layout.nodes.map((n) => [n.node.id, n])),
