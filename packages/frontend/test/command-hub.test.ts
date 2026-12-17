@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { startPlugin, type HostController } from '../src/host/lifecycle.js';
 
 // The real plugin on a copy of n8n's layout, with n8n and the Folder Service behind a stubbed fetch.
@@ -1073,6 +1073,49 @@ describe('switching', () => {
     expect(posts().at(-1)).toContain('"versionId":"v1"');
   });
 
+  /** The page still shows the version that ran, at 09:00. The first click explains, and the next one knows the draft. */
+  const expectDraftOnlyAfterShowingIt = async () => {
+    const sent = posts().length;
+    expect(isOff()).toBe(true);
+    await click(toggle());
+    expect(posts()).toHaveLength(sent);
+    expect(alerts()[0]).toContain(CHANGED);
+    expect(row()).toBeUndefined();
+    await click(root().querySelector<HTMLElement>('[data-cell="3-10"]')!);
+    expect(isOff()).toBe(true); // at the draft's 10:00
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"versionId":"v2"');
+  };
+
+  it('does not publish a draft when another tab switched the version on and it was switched off elsewhere', async () => {
+    await open();
+    await click(toggle());
+    const mine = document.querySelector(ENTRY);
+    const other = startPlugin(); // the other tab, on the same localStorage
+    onTestFinished(() => other.destroy());
+    const theirs = [...document.querySelectorAll(ENTRY)].find((e) => e !== mine)!;
+    await click(theirs.shadowRoot!.querySelector('button')!);
+    const theirPage = document.querySelectorAll(PAGE)[1]!.shadowRoot!;
+    await click(theirPage.querySelector<HTMLElement>('li.ch-lane [role="switch"]')!);
+    expect(posts().at(-1)).toContain('"versionId":"v1"');
+    expect(ids()).toEqual([]);
+    flows[0]!.activeVersionId = null; // in the editor of n8n
+    await expectDraftOnlyAfterShowingIt();
+  });
+
+  it('does not publish a draft when the storage is cleared while the page is open', async () => {
+    await open();
+    await click(toggle());
+    window.localStorage.removeItem(KEY);
+    await expectDraftOnlyAfterShowingIt();
+  });
+
+  it('forgets a replaced version that was stored before the clock was set back', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify({ a: { versionId: 'v0', nodes: at(9), at: +NINE + 86_400_000 } }));
+    await open(); // v1 runs
+    expect(ids()).toEqual([]);
+  });
+
   it('asks again when another tab changes what is remembered during the switch', async () => {
     await open();
     await click(toggle());
@@ -1407,6 +1450,22 @@ describe('keys', () => {
     heard.length = 0;
     for (const type of ['keydown', 'keyup']) press(control, document.body, type);
     expect(heard).toEqual([]);
+  });
+});
+
+describe('a key that is held down while the page opens', () => {
+  it.each([
+    ['Control', 'ControlLeft'],
+    [' ', 'Space'],
+  ])('is released for n8n, which hears no repeats of it: "%s"', async (key, code) => {
+    const heard = onDocument(['keydown', 'keyup']);
+    press({ key, code });
+    await click(entry());
+    heard.length = 0;
+    const title = root().querySelector('h1')!;
+    for (let i = 0; i < 2; i += 1) press({ key, code, repeat: true }, title);
+    press({ key, code }, title, 'keyup');
+    expect(heard).toEqual([`keyup in capture ${key}`, `keyup ${key}`]);
   });
 });
 

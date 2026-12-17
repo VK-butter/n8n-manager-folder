@@ -104,6 +104,7 @@ export function createCommandHub(deps: CommandHubDeps): {
   let zone: string | null = null; // of n8n, as last read; this browser may not know it
   let triggers: Map<string, Nodes> | null = null; // as last read in this opening
   let jobs: SchedulesViewProps['jobs'] = [];
+  let drawn = new Map<string, Version>(); // the remembered versions that the jobs were built with
   let request = 0; // the newest load; older answers are dropped
   let refreshing = 0; // own calls of refreshShared that are running
   const versions = createVersions();
@@ -166,7 +167,9 @@ export function createCommandHub(deps: CommandHubDeps): {
     for (const w of deps.shared().workflows) {
       const version = kept.get(w.id);
       if (!version || !w.activeVersionId || w.activeVersionId === version.versionId) continue;
-      if (!switching.get(w.id) && !(readFrom < version.at)) versions.remove(w.id);
+      // A time that is still to come is from before the clock was set back, and says nothing
+      const isListOlder = readFrom < version.at && version.at <= Date.now();
+      if (!switching.get(w.id) && !isListOlder) versions.remove(w.id);
     }
   };
 
@@ -174,9 +177,9 @@ export function createCommandHub(deps: CommandHubDeps): {
     if (!triggers || !zone) return;
     const { workflows, assignments } = deps.shared();
     const known = workflows.filter((w) => triggers!.has(w.id)); // one that is new to us comes with the next read
-    const kept = versions.read();
+    drawn = versions.read();
     const nodes = known.map((w) => {
-      const version = kept.get(w.id);
+      const version = drawn.get(w.id);
       // For one that runs again this holds until the triggers are read again
       const isShown = version && (!w.active || (version.nodes && version.versionId === w.activeVersionId));
       return { workflowId: w.id, nodes: isShown ? version.nodes : triggers!.get(w.id)! };
@@ -236,13 +239,13 @@ export function createCommandHub(deps: CommandHubDeps): {
     const on = !job.active; // the opposite of what the user saw
     if (switching.has(id)) throw new Error('It is still being switched. Try again in a moment.');
     const openedAs = page;
-    const before = versions.read().get(id);
+    const seen = drawn.get(id); // what the user saw, which can be older than the click
     const change = async () => {
       const now = await deps.n8nApi.getPublished(id); // the list can be old
       if (now.active === on) return; // a colleague did it, and may have published something newer
       const version = versions.read().get(id);
-      // Another tab or the published hook can change what is remembered during the read
-      if (on && (version?.versionId !== before?.versionId || (!version && now.versionId !== workflow.versionId))) {
+      // Another tab, the published hook or cleared storage can change what is remembered
+      if (on && (version?.versionId !== seen?.versionId || (!version && now.versionId !== workflow.versionId))) {
         throw new Error('It was changed in n8n a moment ago. Check it and switch it on again.');
       }
       if (!on && now.activeVersionId) {
@@ -358,7 +361,7 @@ export function createCommandHub(deps: CommandHubDeps): {
     const isEntryPressed = path.includes(entry.host) && (pressed === 'Enter' || pressed === ' ');
     if (!isEntryPressed && (!page || isForHost(e))) return;
     e.stopPropagation();
-    if (e.type === 'keydown') heldInHost.delete(codeOf(e));
+    if (e.type === 'keydown' && !(e as KeyboardEvent).repeat) heldInHost.delete(codeOf(e)); // a repeat is still the press that n8n saw
     if (!page) return;
     if (e.type !== 'keydown' || !path.includes(page.shadow)) return;
     const { key, code, location, repeat, isComposing, ctrlKey, shiftKey, altKey, metaKey } = e as KeyboardEvent;
