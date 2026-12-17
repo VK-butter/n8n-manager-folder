@@ -60,3 +60,34 @@ export function collectFolderSubtreeIds(
   }
   return result;
 }
+
+export type FolderReorderPlacement =
+  | { position: 'before' | 'after'; anchorFolderId: string }
+  | { position: 'end' };
+
+export function computeReorderedSiblingIds(
+  folders: ManagedFolder[],
+  folderId: string,
+  targetParentId: string | null,
+  placement: FolderReorderPlacement = { position: 'end' },
+): string[] {
+  const siblingIds = folders
+    .filter((f) => f.parentId === targetParentId && f.id !== folderId)
+    .sort((a, b) => {
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+      return a.name.localeCompare(b.name);
+    })
+    .map((f) => f.id);
+
+  let insertAt = siblingIds.length;
+  if (placement.position !== 'end') {
+    const anchorIdx = siblingIds.indexOf(placement.anchorFolderId);
+    if (anchorIdx >= 0) {
+      insertAt = placement.position === 'before' ? anchorIdx : anchorIdx + 1;
+    }
+  }
+
+  const next = [...siblingIds];
+  next.splice(insertAt, 0, folderId);
+  return next;
+}

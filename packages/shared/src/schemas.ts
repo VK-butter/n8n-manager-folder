@@ -28,6 +28,19 @@ export const updateFolderSchema = z
     message: 'At least one field must be provided',
   });
 
+export const reorderFoldersSchema = z
+  .object({
+    folderId: z.string().min(1),
+    targetParentId: z.string().min(1).nullable(),
+    orderedSiblingIds: z.array(z.string().min(1)).min(1).max(1000),
+  })
+  .refine((v) => new Set(v.orderedSiblingIds).size === v.orderedSiblingIds.length, {
+    message: 'orderedSiblingIds must not contain duplicates',
+  })
+  .refine((v) => v.orderedSiblingIds.includes(v.folderId), {
+    message: 'orderedSiblingIds must include folderId',
+  });
+
 export const assignWorkflowSchema = z.object({
   folderId: z.string().min(1).nullable(),
 });
@@ -104,6 +117,7 @@ export type SmartGroupRule = z.infer<typeof smartGroupRuleSchema>;
 
 export type CreateFolderInput = z.input<typeof createFolderSchema>;
 export type UpdateFolderInput = z.input<typeof updateFolderSchema>;
+export type ReorderFoldersInput = z.input<typeof reorderFoldersSchema>;
 export type BulkAssignInput = z.input<typeof bulkAssignSchema>;
 export type CreatePinInput = z.input<typeof createPinSchema>;
 export type CreateSmartGroupInput = z.input<typeof createSmartGroupSchema>;

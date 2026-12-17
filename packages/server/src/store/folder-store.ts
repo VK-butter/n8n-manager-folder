@@ -6,6 +6,7 @@ import type {
   DeleteFolderResult,
   ManagedFolder,
   PinnedItem,
+  ReorderFoldersInput,
   SmartGroup,
   UpdateFolderInput,
   UpdateSmartGroupInput,
@@ -39,6 +40,7 @@ export interface FolderStore {
   listFolders(): Promise<ManagedFolder[]>;
   createFolder(input: CreateFolderInput): Promise<ManagedFolder>;
   updateFolder(id: string, input: UpdateFolderInput): Promise<ManagedFolder>;
+  reorderFolders(input: ReorderFoldersInput): Promise<ManagedFolder[]>;
   deleteFolder(id: string): Promise<DeleteFolderResult>;
 
   listAssignments(): Promise<WorkflowAssignment[]>;

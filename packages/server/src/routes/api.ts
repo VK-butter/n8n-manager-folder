@@ -6,6 +6,7 @@ import {
   createPinSchema,
   createSmartGroupSchema,
   reconcileAssignmentsSchema,
+  reorderFoldersSchema,
   reorderPinsSchema,
   updateFolderSchema,
   updateSmartGroupSchema,
@@ -140,6 +141,11 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiDependencies): 
         const data = parseBody(createFolderSchema, req.body);
         const folder = await deps.store.createFolder(data);
         return reply.code(201).send(folder);
+      });
+
+      v1.patch('/folders/reorder', async (req) => {
+        const data = parseBody(reorderFoldersSchema, req.body);
+        return deps.store.reorderFolders(data);
       });
 
       v1.patch<{ Params: { id: string } }>('/folders/:id', async (req) => {

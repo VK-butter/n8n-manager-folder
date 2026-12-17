@@ -183,6 +183,7 @@ function createPortalTestRig(opts?: {
     updateFolder: vi.fn(async (_id: string, _input: UpdateFolderInput) => {
       throw new Error('unused');
     }),
+    reorderFolders: vi.fn(async () => []),
     deleteFolder: vi.fn(async (id: string) => ({
       deletedId: id,
       promotedFolderCount: 0,

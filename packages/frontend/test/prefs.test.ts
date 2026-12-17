@@ -156,6 +156,7 @@ function makeUiController() {
     })),
     createFolder: vi.fn(),
     updateFolder: vi.fn(),
+    reorderFolders: vi.fn(async () => []),
     deleteFolder: vi.fn(),
     assignWorkflow: vi.fn(),
     deleteAssignment: vi.fn(),

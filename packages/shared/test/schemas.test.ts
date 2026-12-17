@@ -6,12 +6,14 @@ import {
   createPinSchema,
   createSmartGroupSchema,
   reconcileAssignmentsSchema,
+  reorderFoldersSchema,
   reorderPinsSchema,
   smartGroupRuleSchema,
   updateFolderSchema,
   updateSmartGroupSchema,
   type CreateFolderInput,
   type CreateSmartGroupInput,
+  type ReorderFoldersInput,
 } from '../src/schemas.js';
 
 describe('shared wire schemas', () => {
@@ -57,5 +59,55 @@ describe('shared wire schemas', () => {
       rule: { status: 'published', namePrefix: 'etl__' },
       sortOrder: 0,
     });
+  });
+
+  it('validates reorderFoldersSchema including duplicates and folderId membership', () => {
+    const validRoot: ReorderFoldersInput = {
+      folderId: 'f2',
+      targetParentId: null,
+      orderedSiblingIds: ['f2', 'f1'],
+    };
+    expect(reorderFoldersSchema.parse(validRoot)).toEqual(validRoot);
+
+    const validNested: ReorderFoldersInput = {
+      folderId: 'f3',
+      targetParentId: 'f1',
+      orderedSiblingIds: ['f3'],
+    };
+    expect(reorderFoldersSchema.parse(validNested)).toEqual(validNested);
+
+    // Rejects duplicate sibling IDs
+    expect(
+      reorderFoldersSchema.safeParse({
+        folderId: 'f1',
+        targetParentId: null,
+        orderedSiblingIds: ['f1', 'f1'],
+      }).success
+    ).toBe(false);
+
+    // Rejects missing folderId in orderedSiblingIds
+    expect(
+      reorderFoldersSchema.safeParse({
+        folderId: 'f2',
+        targetParentId: null,
+        orderedSiblingIds: ['f1', 'f3'],
+      }).success
+    ).toBe(false);
+
+    // Rejects empty orderedSiblingIds or empty ID strings
+    expect(
+      reorderFoldersSchema.safeParse({
+        folderId: 'f1',
+        targetParentId: null,
+        orderedSiblingIds: [],
+      }).success
+    ).toBe(false);
+    expect(
+      reorderFoldersSchema.safeParse({
+        folderId: '',
+        targetParentId: null,
+        orderedSiblingIds: [''],
+      }).success
+    ).toBe(false);
   });
 });

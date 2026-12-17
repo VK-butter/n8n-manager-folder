@@ -6,6 +6,7 @@ import type {
   CreateSmartGroupInput,
   ManagedFolder,
   PinnedItem,
+  ReorderFoldersInput,
   SmartGroup,
   UpdateFolderInput,
   UpdateSmartGroupInput,
@@ -17,7 +18,7 @@ import {
   type N8nHostPort,
   type PrefsPort,
 } from '../src/domain/folder-modal-controller.js';
-import { collectFolderSubtreeIds } from '../src/domain/folder-paths.js';
+import { collectFolderSubtreeIds, computeReorderedSiblingIds } from '../src/domain/folder-paths.js';
 import type { WorkflowDependenciesMap } from '../src/domain/relation-graph.js';
 import type { N8nTag, WorkflowSummary } from '../src/domain/workflows.js';
 import { DEFAULT_PREFS, loadPrefs, type ViewPreferences } from '../src/host/prefs.js';
@@ -80,6 +81,18 @@ function createHarness(opts?: {
       if (idx < 0) throw new Error('Folder not found');
       folders[idx] = { ...folders[idx], ...input };
       return folders[idx];
+    }),
+    reorderFolders: vi.fn(async (input: ReorderFoldersInput) => {
+      const idx = folders.findIndex((f) => f.id === input.folderId);
+      if (idx < 0) throw new Error('Folder not found');
+      folders[idx] = { ...folders[idx], parentId: input.targetParentId };
+      input.orderedSiblingIds.forEach((id, sortOrder) => {
+        const i = folders.findIndex((f) => f.id === id);
+        if (i >= 0) folders[i] = { ...folders[i], sortOrder };
+      });
+      return [...folders].sort((a, b) =>
+        a.sortOrder !== b.sortOrder ? a.sortOrder - b.sortOrder : a.name.localeCompare(b.name),
+      );
     }),
     deleteFolder: vi.fn(async (id: string) => {
       const idx = folders.findIndex((f) => f.id === id);
@@ -1049,5 +1062,100 @@ describe('#23 credential asset hydration, persisted toggles, and resource breakd
     expect(controller.getSnapshot().showCredentials).toBe(true);
     expect(controller.getSnapshot().prefs.showCredentials).toBe(true);
     expect(saveSpy).toHaveBeenLastCalledWith(expect.objectContaining({ showCredentials: true }));
+  });
+});
+
+describe('#24 shared drag-and-drop Managed Folder reordering and reparenting', () => {
+  const makeFolder = (id: string, name: string, parentId: string | null, sortOrder: number): ManagedFolder => ({
+    id,
+    name,
+    parentId,
+    sortOrder,
+    createdAt: '',
+    updatedAt: '',
+  });
+
+  it('computeReorderedSiblingIds avoids off-by-one shifts on same-parent reorders and handles reparenting', () => {
+    const folders: ManagedFolder[] = [
+      makeFolder('f1', 'Alpha', null, 0),
+      makeFolder('f2', 'Beta', null, 1),
+      makeFolder('f3', 'Gamma', null, 2),
+      makeFolder('f4', 'Nested', 'f1', 0),
+    ];
+
+    // Move f1 forward after f2 -> ['f2', 'f1', 'f3'] (no off-by-one!)
+    expect(
+      computeReorderedSiblingIds(folders, 'f1', null, { position: 'after', anchorFolderId: 'f2' }),
+    ).toEqual(['f2', 'f1', 'f3']);
+
+    // Move f3 backward before f2 -> ['f1', 'f3', 'f2']
+    expect(
+      computeReorderedSiblingIds(folders, 'f3', null, { position: 'before', anchorFolderId: 'f2' }),
+    ).toEqual(['f1', 'f3', 'f2']);
+
+    // Move f1 before f3 -> ['f2', 'f1', 'f3']
+    expect(
+      computeReorderedSiblingIds(folders, 'f1', null, { position: 'before', anchorFolderId: 'f3' }),
+    ).toEqual(['f2', 'f1', 'f3']);
+
+    // Reparent f3 into f1 at end -> ['f4', 'f3']
+    expect(computeReorderedSiblingIds(folders, 'f3', 'f1', { position: 'end' })).toEqual([
+      'f4',
+      'f3',
+    ]);
+
+    // Reparent f4 to root before f1 -> ['f4', 'f1', 'f2', 'f3']
+    expect(
+      computeReorderedSiblingIds(folders, 'f4', null, { position: 'before', anchorFolderId: 'f1' }),
+    ).toEqual(['f4', 'f1', 'f2', 'f3']);
+  });
+
+  it('reorderFolder updates folderTree order, auto-expands targetParentId, and surfaces errors without corrupting state', async () => {
+    const folders: ManagedFolder[] = [
+      makeFolder('f1', 'Alpha', null, 0),
+      makeFolder('f2', 'Beta', null, 1),
+      makeFolder('f3', 'Gamma', null, 2),
+    ];
+    const { controller, folderService } = createHarness({ folders });
+    await controller.refreshData();
+
+    expect(controller.getSnapshot().folderTree.map((n) => n.folder.id)).toEqual([
+      'f1',
+      'f2',
+      'f3',
+    ]);
+
+    // Reorder root siblings: f3 first
+    const ordered = computeReorderedSiblingIds(controller.getSnapshot().folders, 'f3', null, {
+      position: 'before',
+      anchorFolderId: 'f1',
+    });
+    expect(await controller.reorderFolder('f3', null, ordered)).toBe(true);
+    expect(folderService.reorderFolders).toHaveBeenCalledWith({
+      folderId: 'f3',
+      targetParentId: null,
+      orderedSiblingIds: ['f3', 'f1', 'f2'],
+    });
+    expect(controller.getSnapshot().folderTree.map((n) => n.folder.id)).toEqual([
+      'f3',
+      'f1',
+      'f2',
+    ]);
+
+    // Reparent f2 into f1 -> auto-expands f1
+    const nestedOrder = computeReorderedSiblingIds(controller.getSnapshot().folders, 'f2', 'f1', {
+      position: 'end',
+    });
+    expect(await controller.reorderFolder('f2', 'f1', nestedOrder)).toBe(true);
+    expect(controller.getSnapshot().prefs.expandedFolderIds).toContain('f1');
+    const f1Node = controller.getSnapshot().folderTree.find((n) => n.folder.id === 'f1')!;
+    expect(f1Node.children.map((c) => c.folder.id)).toEqual(['f2']);
+
+    // Error on rejection surfaces in snapshot.error and preserves previous folders
+    const beforeFolders = controller.getSnapshot().folders;
+    vi.mocked(folderService.reorderFolders).mockRejectedValueOnce(new Error('Cycle detected'));
+    expect(await controller.reorderFolder('f1', 'f2', ['f1'])).toBe(false);
+    expect(controller.getSnapshot().error).toBe('Cycle detected');
+    expect(controller.getSnapshot().folders).toEqual(beforeFolders);
   });
 });

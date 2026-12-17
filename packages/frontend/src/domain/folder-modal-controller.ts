@@ -7,6 +7,7 @@ import type {
   ManagedFolder,
   PinnedItem,
   ReconcileResult,
+  ReorderFoldersInput,
   SmartGroup,
   SmartGroupRule,
   UpdateFolderInput,
@@ -36,11 +37,13 @@ import { BUILTIN_SMART_GROUPS, deriveWorkflowPrefillFromRule, evaluateSmartGroup
 import type { N8nTag, WorkflowSummary } from './workflows.js';
 
 export const WORKFLOW_DRAG_MIME = 'application/x-n8n-fm-workflow';
+export const FOLDER_DRAG_MIME = 'application/x-n8n-fm-folder';
 
 export interface FolderServicePort {
   bootstrap(): Promise<BootstrapResponse>;
   createFolder(input: CreateFolderInput): Promise<ManagedFolder>;
   updateFolder(id: string, input: UpdateFolderInput): Promise<ManagedFolder>;
+  reorderFolders(input: ReorderFoldersInput): Promise<ManagedFolder[]>;
   deleteFolder(id: string): Promise<DeleteFolderResult>;
   assignWorkflow(workflowId: string, folderId: string | null): Promise<{ assignment: WorkflowAssignment | null }>;
   deleteAssignment(workflowId: string): Promise<{ removedWorkflowIds: string[] }>;
@@ -809,6 +812,29 @@ export class FolderModalController {
       this.commit({
         folders: this.raw.folders.map((f) => (f.id === folderId ? updated : f)),
       });
+    });
+  }
+
+  reorderFolder(
+    folderId: string,
+    targetParentId: string | null,
+    orderedSiblingIds: string[],
+  ): Promise<boolean> {
+    return this.runMutation('reorderFolder', async () => {
+      const folders = await this.opts.folderService.reorderFolders({
+        folderId,
+        targetParentId,
+        orderedSiblingIds,
+      });
+      let nextPrefs = this.raw.prefs;
+      if (targetParentId) {
+        const expanded = new Set(this.raw.prefs.expandedFolderIds);
+        if (!expanded.has(targetParentId)) {
+          expanded.add(targetParentId);
+          nextPrefs = this.updatePrefs({ expandedFolderIds: Array.from(expanded) });
+        }
+      }
+      this.commit({ folders, prefs: nextPrefs });
     });
   }
 

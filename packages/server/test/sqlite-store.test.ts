@@ -71,6 +71,9 @@ describe('SqliteFolderStore', () => {
     const pgStub = new PostgresFolderStore('postgres://localhost/db');
     await expect(pgStub.init()).rejects.toMatchObject({ code: 'POSTGRES_NOT_IMPLEMENTED' });
     await expect(pgStub.listFolders()).rejects.toMatchObject({ code: 'POSTGRES_NOT_IMPLEMENTED' });
+    await expect(
+      pgStub.reorderFolders({ folderId: 'f1', targetParentId: null, orderedSiblingIds: ['f1'] })
+    ).rejects.toMatchObject({ code: 'POSTGRES_NOT_IMPLEMENTED' });
   });
 
   it('promotes child folders and workflows upward on delete and cleans folder pins', async () => {
@@ -176,5 +179,139 @@ describe('SqliteFolderStore', () => {
       await fileStore.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('reorders siblings, reparents folders, normalizes old & new parents, ignores foreign/missing IDs, and appends concurrent children', async () => {
+    const a = await store.createFolder({ name: 'Alpha', parentId: null, sortOrder: 0 });
+    const b = await store.createFolder({ name: 'Beta', parentId: null, sortOrder: 1 });
+    const c = await store.createFolder({ name: 'Gamma', parentId: null, sortOrder: 2 });
+    const c1 = await store.createFolder({ name: 'Child1', parentId: c.id, sortOrder: 0 });
+    const c2 = await store.createFolder({ name: 'Child2', parentId: c.id, sortOrder: 1 });
+    const c3 = await store.createFolder({ name: 'Child3', parentId: c.id, sortOrder: 2 });
+
+    // Reorder root siblings: move Gamma first, omit Beta (concurrent unlisted) & include foreign/missing IDs
+    const afterRootReorder = await store.reorderFolders({
+      folderId: c.id,
+      targetParentId: null,
+      orderedSiblingIds: [c.id, 'non-existent', c1.id, a.id],
+    });
+    const rootOrder = afterRootReorder
+      .filter((f) => f.parentId === null)
+      .map((f) => ({ id: f.id, sortOrder: f.sortOrder }));
+    expect(rootOrder).toEqual([
+      { id: c.id, sortOrder: 0 },
+      { id: a.id, sortOrder: 1 },
+      { id: b.id, sortOrder: 2 },
+    ]);
+    // Foreign child c1 was NOT reparented or renumbered
+    expect(afterRootReorder.find((f) => f.id === c1.id)).toMatchObject({
+      parentId: c.id,
+      sortOrder: 0,
+    });
+
+    // Reparent Beta into Gamma between Child1 and Child2; old root children normalize to 0..1
+    const afterReparent = await store.reorderFolders({
+      folderId: b.id,
+      targetParentId: c.id,
+      orderedSiblingIds: [c1.id, b.id, c2.id],
+    });
+    expect(
+      afterReparent.filter((f) => f.parentId === null).map((f) => ({ id: f.id, sortOrder: f.sortOrder }))
+    ).toEqual([
+      { id: c.id, sortOrder: 0 },
+      { id: a.id, sortOrder: 1 },
+    ]);
+    expect(
+      afterReparent.filter((f) => f.parentId === c.id).map((f) => ({ id: f.id, sortOrder: f.sortOrder }))
+    ).toEqual([
+      { id: c1.id, sortOrder: 0 },
+      { id: b.id, sortOrder: 1 },
+      { id: c2.id, sortOrder: 2 },
+      { id: c3.id, sortOrder: 3 }, // unlisted concurrent child appended in existing order
+    ]);
+
+    // Move Child2 back to root at position 0
+    const afterMoveToRoot = await store.reorderFolders({
+      folderId: c2.id,
+      targetParentId: null,
+      orderedSiblingIds: [c2.id, c.id, a.id],
+    });
+    expect(
+      afterMoveToRoot.filter((f) => f.parentId === null).map((f) => ({ id: f.id, sortOrder: f.sortOrder }))
+    ).toEqual([
+      { id: c2.id, sortOrder: 0 },
+      { id: c.id, sortOrder: 1 },
+      { id: a.id, sortOrder: 2 },
+    ]);
+    // Remaining children of Gamma normalize to 0..2
+    expect(
+      afterMoveToRoot.filter((f) => f.parentId === c.id).map((f) => ({ id: f.id, sortOrder: f.sortOrder }))
+    ).toEqual([
+      { id: c1.id, sortOrder: 0 },
+      { id: b.id, sortOrder: 1 },
+      { id: c3.id, sortOrder: 2 },
+    ]);
+  });
+
+  it('rejects missing folders, missing parents, cycles, and max depth violations atomically in reorderFolders', async () => {
+    const root = await store.createFolder({ name: 'Root', parentId: null, sortOrder: 0 });
+    const child = await store.createFolder({ name: 'Child', parentId: root.id, sortOrder: 0 });
+
+    await expect(
+      store.reorderFolders({
+        folderId: 'missing-folder',
+        targetParentId: null,
+        orderedSiblingIds: ['missing-folder'],
+      })
+    ).rejects.toMatchObject({ code: 'FOLDER_NOT_FOUND' });
+
+    await expect(
+      store.reorderFolders({
+        folderId: child.id,
+        targetParentId: 'missing-parent',
+        orderedSiblingIds: [child.id],
+      })
+    ).rejects.toMatchObject({ code: 'PARENT_NOT_FOUND' });
+
+    await expect(
+      store.reorderFolders({
+        folderId: root.id,
+        targetParentId: root.id,
+        orderedSiblingIds: [root.id],
+      })
+    ).rejects.toMatchObject({ code: 'CYCLE_DETECTED' });
+
+    await expect(
+      store.reorderFolders({
+        folderId: root.id,
+        targetParentId: child.id,
+        orderedSiblingIds: [root.id],
+      })
+    ).rejects.toMatchObject({ code: 'CYCLE_DETECTED' });
+
+    // Build chain to depth 10 under root -> child
+    let deepParentId = child.id;
+    for (let depth = 3; depth <= 10; depth += 1) {
+      const next = await store.createFolder({ name: `L${depth}`, parentId: deepParentId, sortOrder: 0 });
+      deepParentId = next.id;
+    }
+
+    const branch = await store.createFolder({ name: 'Branch', parentId: null, sortOrder: 1 });
+    await store.createFolder({ name: 'BranchLeaf', parentId: branch.id, sortOrder: 0 });
+
+    await expect(
+      store.reorderFolders({
+        folderId: branch.id,
+        targetParentId: deepParentId,
+        orderedSiblingIds: [branch.id],
+      })
+    ).rejects.toMatchObject({ code: 'MAX_DEPTH_EXCEEDED' });
+
+    // Verify rollback left branch untouched at root with sortOrder 1
+    const folders = await store.listFolders();
+    expect(folders.find((f) => f.id === branch.id)).toMatchObject({
+      parentId: null,
+      sortOrder: 1,
+    });
   });
 });
