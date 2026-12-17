@@ -1,4 +1,6 @@
-import type { ManagedFolder, WorkflowAssignment, WorkflowSummary } from './types.js';
+import type { ManagedFolder, WorkflowAssignment } from '@n8n-fm/shared';
+import { buildFolderPathLabel } from './folder-paths.js';
+import type { WorkflowSummary } from './workflows.js';
 
 export type N8nDependencyType =
   | 'workflowCall'
@@ -74,22 +76,116 @@ export interface BuildFolderRelationGraphInput {
   includeCredentials?: boolean;
 }
 
-function resolveFolderPath(
-  folderId: string | undefined | null,
-  folderById: Map<string, ManagedFolder>,
-): string | null {
-  if (!folderId) return null;
-  const parts: string[] = [];
-  const seen = new Set<string>();
-  let cur: string | null | undefined = folderId;
-  while (cur && !seen.has(cur)) {
-    seen.add(cur);
-    const folder = folderById.get(cur);
-    if (!folder) break;
-    parts.unshift(folder.name);
-    cur = folder.parentId;
+export interface ProjectedNode {
+  node: RelationGraphNode;
+  gx: number;
+  gy: number;
+  sx: number;
+  sy: number;
+  depth: number;
+}
+
+export interface IsometricLayoutResult {
+  nodes: ProjectedNode[];
+  fitScale: number;
+  fitX: number;
+  fitY: number;
+}
+
+export function isoProject(gx: number, gy: number, z = 0): { x: number; y: number } {
+  const kx = 74;
+  const ky = 37;
+  return {
+    x: (gx - gy) * kx,
+    y: (gx + gy) * ky - z,
+  };
+}
+
+export function getBlockFaces(
+  gx: number,
+  gy: number,
+  w: number,
+  d: number,
+  h: number,
+): { top: string; left: string; right: string; cx: number; cy: number } {
+  const hw = w / 2;
+  const hd = d / 2;
+  const p01 = isoProject(gx - hw, gy + hd, 0);
+  const p10 = isoProject(gx + hw, gy - hd, 0);
+  const p11 = isoProject(gx + hw, gy + hd, 0);
+
+  const t00 = isoProject(gx - hw, gy - hd, h);
+  const t10 = isoProject(gx + hw, gy - hd, h);
+  const t11 = isoProject(gx + hw, gy + hd, h);
+  const t01 = isoProject(gx - hw, gy + hd, h);
+  const center = isoProject(gx, gy, h);
+
+  const pts = (arr: Array<{ x: number; y: number }>) =>
+    arr.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+  return {
+    top: pts([t00, t10, t11, t01]),
+    left: pts([p01, p11, t11, t01]),
+    right: pts([p10, p11, t11, t10]),
+    cx: center.x,
+    cy: center.y,
+  };
+}
+
+export function computeIsometricLayout(
+  nodes: RelationGraphNode[],
+  viewWidth: number,
+  viewHeight: number,
+): IsometricLayoutResult {
+  const byLayer = new Map<number, RelationGraphNode[]>();
+  let maxLayer = 0;
+  for (const node of nodes) {
+    if (node.layer > maxLayer) maxLayer = node.layer;
+    const list = byLayer.get(node.layer) ?? [];
+    list.push(node);
+    byLayer.set(node.layer, list);
   }
-  return parts.length > 0 ? parts.join(' / ') : null;
+
+  const raw: ProjectedNode[] = [];
+  for (const node of nodes) {
+    const bucket = byLayer.get(node.layer) ?? [node];
+    const u = (node.layer - maxLayer / 2) * 1.48;
+    const v = (node.row - (bucket.length - 1) / 2) * 1.38;
+    const p = isoProject(u, v, 14);
+    raw.push({ node, gx: u, gy: v, sx: p.x, sy: p.y, depth: u + v });
+  }
+
+  raw.sort((a, b) => a.depth - b.depth);
+
+  if (raw.length === 0) {
+    return { nodes: raw, fitScale: 1, fitX: viewWidth / 2, fitY: viewHeight / 2 };
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const item of raw) {
+    minX = Math.min(minX, item.sx - 75);
+    maxX = Math.max(maxX, item.sx + 75);
+    minY = Math.min(minY, item.sy - 48);
+    maxY = Math.max(maxY, item.sy + 68);
+  }
+
+  const spanW = Math.max(240, maxX - minX);
+  const spanH = Math.max(150, maxY - minY);
+  const usableW = viewWidth - 130;
+  const usableH = viewHeight - 92;
+  const fitScale = Math.min(1.18, Math.max(0.55, Math.min(usableW / spanW, usableH / spanH)));
+  const midX = (minX + maxX) / 2;
+  const midY = (minY + maxY) / 2;
+
+  return {
+    nodes: raw,
+    fitScale,
+    fitX: viewWidth / 2 - midX * fitScale,
+    fitY: viewHeight * 0.46 - midY * fitScale,
+  };
 }
 
 function computeWorkflowRelationCounts(
@@ -117,10 +213,13 @@ function computeWorkflowRelationCounts(
     for (const dep of deps) {
       if (!dep?.id) continue;
       if (dep.type === 'workflowCall' || dep.type === 'errorWorkflow') {
+        if (dep.id === wfId) continue;
         callerPairs.add(`${wfId}->${dep.id}::${dep.type}`);
       } else if (dep.type === 'workflowParent') {
+        if (dep.id === wfId) continue;
         callerPairs.add(`${dep.id}->${wfId}::workflowCall`);
       } else if (dep.type === 'errorWorkflowParent') {
+        if (dep.id === wfId) continue;
         callerPairs.add(`${dep.id}->${wfId}::errorWorkflow`);
       } else if (dep.type === 'dataTableId') {
         dtPairs.add(`${wfId}->${dep.id}`);
@@ -180,6 +279,7 @@ export function buildFolderRelationGraph(
     const wf = workflowById.get(id);
     const inScope = visibleIds.has(id);
     const folderId = assignmentByWf.get(id) ?? null;
+    const folderPath = folderId ? buildFolderPathLabel(folderId, folderById) : '';
     const node: RelationGraphNode = {
       id,
       resourceId: id,
@@ -189,7 +289,7 @@ export function buildFolderRelationGraph(
       archived: wf?.isArchived ?? fallbackDep?.archived,
       unavailable: fallbackDep?.unavailable,
       folderId,
-      folderName: resolveFolderPath(folderId, folderById),
+      folderName: folderPath || null,
       inScope,
       inDegree: 0,
       outDegree: 0,
@@ -323,7 +423,6 @@ export function buildFolderRelationGraph(
     }
   }
 
-  // Group by layer and assign deterministic row positions (connected nodes centered near parents).
   const byLayer = new Map<number, RelationGraphNode[]>();
   for (const n of nodeMap.values()) {
     const bucket = byLayer.get(n.layer) ?? [];

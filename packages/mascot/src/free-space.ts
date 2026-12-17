@@ -11,7 +11,10 @@ export const hasNoMascot = (path: string) =>
   /^\/(signin|signup|setup|forgot-password|change-password|mfa|workflows\/demo)(\/|$)/.test(path);
 
 /** Pixels to keep off the window's top, right, bottom and left edge: inside the canvas, clear of toasts, buttons and the node list. */
-export function freeSpace(corner: Corner): [number, number, number, number] {
+export function freeSpace(
+  corner: Corner,
+  extraObstructions: DOMRect[] = [],
+): [number, number, number, number] {
   const right = corner[1] === 'r';
   const low = corner[0] === 'b';
   const [canvas] = boxes('[data-test-id="canvas-wrapper"]');
@@ -20,11 +23,7 @@ export function freeSpace(corner: Corner): [number, number, number, number] {
     : [0, 0, 0, 0];
   if (right) for (const list of boxes('[data-test-id="node-creator"]')) r = Math.max(r, window.innerWidth - list.left);
   if (right && low) {
-    const notice = document
-      .querySelector('[data-n8n-folder-fallback-toast]')
-      ?.shadowRoot?.querySelector('.toast')
-      ?.getBoundingClientRect(); // the folder plugin's own
-    for (const toast of [...boxes('.el-notification'), ...(notice ? [notice] : [])]) {
+    for (const toast of [...boxes('.el-notification'), ...extraObstructions]) {
       if (toast.top > window.innerHeight / 2) b = Math.max(b, window.innerHeight - toast.top);
     }
   }

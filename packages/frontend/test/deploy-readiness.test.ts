@@ -128,6 +128,7 @@ describe('startPlugin lazy data fetching', () => {
       const routeHooks = (
         window as unknown as { n8nExternalHooks?: { main?: { routeChange?: Array<() => void> } } }
       ).n8nExternalHooks?.main?.routeChange;
+      expect(routeHooks).toHaveLength(1);
       routeHooks?.forEach((fn) => fn());
       await new Promise((r) => setTimeout(r, 20));
 
@@ -142,6 +143,10 @@ describe('startPlugin lazy data fetching', () => {
       expect(requestedUrls).toContain('/rest/workflow-dependencies/details');
     } finally {
       controller.destroy();
+      expect(
+        (window as unknown as { n8nExternalHooks?: { main?: { routeChange?: Array<() => void> } } })
+          .n8nExternalHooks?.main?.routeChange,
+      ).toHaveLength(0);
     }
   });
 });

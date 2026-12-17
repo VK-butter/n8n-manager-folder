@@ -63,7 +63,7 @@ describe('embedded bundle', () => {
     const etags = new Set(hits.map((r) => r.headers.etag));
     expect(etags.size).toBe(1);
     const initialReads = readSpy.mock.calls.filter(([p]) => p === pluginBundlePath).length;
-    expect(initialReads).toBeGreaterThanOrEqual(1);
+    expect(initialReads).toBe(1);
 
     // Unchanged file hit reuses memory cache without reading disk again
     const cachedHit = await app.inject('/_folder-manager/plugin.js');

@@ -2,11 +2,15 @@ import { z } from 'zod';
 
 export const MAX_FOLDER_DEPTH = 10;
 
-export const folderNameSchema = z
+const folderNameSchema = z
   .string()
   .trim()
   .min(1, 'Folder name is required')
   .max(120, 'Folder name must be at most 120 characters');
+
+export const pinTargetTypeSchema = z.enum(['folder', 'workflow']);
+
+export const smartGroupStatusFilterSchema = z.enum(['any', 'published', 'draft', 'archived']);
 
 export const createFolderSchema = z.object({
   name: folderNameSchema,
@@ -39,7 +43,7 @@ export const reconcileAssignmentsSchema = z.object({
 });
 
 export const createPinSchema = z.object({
-  targetType: z.enum(['folder', 'workflow']),
+  targetType: pinTargetTypeSchema,
   targetId: z.string().min(1),
 });
 
@@ -49,7 +53,7 @@ export const reorderPinsSchema = z.object({
 
 export const smartGroupRuleSchema = z
   .object({
-    status: z.enum(['any', 'published', 'draft', 'archived']).default('any'),
+    status: smartGroupStatusFilterSchema.default('any'),
     tagsAny: z.array(z.string().trim().min(1)).max(50).optional(),
     tagsAll: z.array(z.string().trim().min(1)).max(50).optional(),
     tagsNone: z.array(z.string().trim().min(1)).max(50).optional(),
@@ -94,9 +98,13 @@ export const updateSmartGroupSchema = z
     { message: 'At least one field must be provided' }
   );
 
-export type CreateFolderInput = z.infer<typeof createFolderSchema>;
-export type UpdateFolderInput = z.infer<typeof updateFolderSchema>;
-export type BulkAssignInput = z.infer<typeof bulkAssignSchema>;
-export type CreatePinInput = z.infer<typeof createPinSchema>;
-export type CreateSmartGroupInput = z.infer<typeof createSmartGroupSchema>;
-export type UpdateSmartGroupInput = z.infer<typeof updateSmartGroupSchema>;
+export type PinTargetType = z.infer<typeof pinTargetTypeSchema>;
+export type SmartGroupStatusFilter = z.infer<typeof smartGroupStatusFilterSchema>;
+export type SmartGroupRule = z.infer<typeof smartGroupRuleSchema>;
+
+export type CreateFolderInput = z.input<typeof createFolderSchema>;
+export type UpdateFolderInput = z.input<typeof updateFolderSchema>;
+export type BulkAssignInput = z.input<typeof bulkAssignSchema>;
+export type CreatePinInput = z.input<typeof createPinSchema>;
+export type CreateSmartGroupInput = z.input<typeof createSmartGroupSchema>;
+export type UpdateSmartGroupInput = z.input<typeof updateSmartGroupSchema>;

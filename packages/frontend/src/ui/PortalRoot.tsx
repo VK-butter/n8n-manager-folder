@@ -1,38 +1,54 @@
 import { useState } from 'preact/hooks';
-import type { SmartGroupRule, WorkflowSummary } from '@n8n-fm/shared';
-import type { PluginState } from './state.js';
+import type { FolderModalController, FolderModalSnapshot } from '../domain/folder-modal-controller.js';
+import type { WorkflowSummary } from '../domain/workflows.js';
 import { BulkOrganizerModal } from './BulkOrganizerModal.js';
-import { EmbeddedFolderView, type FolderViewActions } from './EmbeddedFolderView.js';
+import { EmbeddedFolderView } from './EmbeddedFolderView.js';
 import { ActopusMark, Check, X } from './Icons.js';
-import { SidebarTree, type SidebarActions } from './SidebarTree.js';
+import { SidebarTree } from './SidebarTree.js';
 import { SmartGroupModal } from './SmartGroupModal.js';
 
 interface PortalRootProps {
-  state: PluginState;
-  sidebarActions: SidebarActions;
-  folderViewActions: FolderViewActions;
-  onOpenHub: () => void;
-  onCloseHub: () => void;
-  onCloseModal: () => void;
-  onConfirmDeleteFolder: (folderId: string) => Promise<void>;
-  onSaveSmartGroup: (name: string, rule: SmartGroupRule, existingId?: string) => Promise<void>;
-  onDeleteSmartGroup: (id: string) => Promise<void>;
-  onBulkMove: (workflowIds: string[], folderId: string | null) => Promise<void>;
-  onBulkArchive: (workflowIds: string[], archive: boolean) => Promise<void>;
-  onBulkAddTag: (workflowIds: string[], tagName: string) => Promise<void>;
-  onSaveWorkflowTags: (workflow: WorkflowSummary, tagNames: string[]) => Promise<void>;
+  snapshot: FolderModalSnapshot;
+  controller: FolderModalController;
+}
+
+function ErrorBanner({ error, onDismiss }: { error: string; onDismiss: () => void }) {
+  return (
+    <div
+      class="fm-banner"
+      role="alert"
+      data-testid="fm-error-banner"
+      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}
+    >
+      <span>{error}</span>
+      <button
+        type="button"
+        class="fm-icon-btn"
+        aria-label="Dismiss error"
+        onClick={onDismiss}
+      >
+        <X size={12} />
+      </button>
+    </div>
+  );
 }
 
 function TagsEditorModal({
   workflow,
   allTags,
+  error,
+  busy,
+  onDismissError,
   onClose,
   onSave,
 }: {
   workflow: WorkflowSummary;
   allTags: Array<{ id: string; name: string }>;
+  error: string | null;
+  busy: boolean;
+  onDismissError: () => void;
   onClose: () => void;
-  onSave: (tagNames: string[]) => Promise<void>;
+  onSave: (tagNames: string[]) => Promise<boolean>;
 }) {
   const [selected, setSelected] = useState<string[]>(workflow.tags.map((t) => t.name));
   const [newTag, setNewTag] = useState('');
@@ -61,6 +77,8 @@ function TagsEditorModal({
             <X size={15} />
           </button>
         </div>
+
+        {error && <ErrorBanner error={error} onDismiss={onDismissError} />}
 
         <div style={{ display: 'flex', gap: '6px' }}>
           <input
@@ -102,7 +120,8 @@ function TagsEditorModal({
           <button
             type="button"
             class="fm-btn fm-btn-primary"
-            onClick={() => void onSave(selected).then(onClose)}
+            disabled={busy}
+            onClick={() => void onSave(selected)}
           >
             Save Tags
           </button>
@@ -112,29 +131,29 @@ function TagsEditorModal({
   );
 }
 
-export function PortalRoot(props: PortalRootProps) {
-  const { state, sidebarActions, folderViewActions, onCloseModal } = props;
+export function PortalRoot({ snapshot, controller }: PortalRootProps) {
+  const { modal } = snapshot;
 
   return (
     <>
-      {state.mascotFallback && !state.modalOpen && (
+      {snapshot.mascotFallback && !snapshot.modalOpen && (
         <button
           type="button"
           class="fm-static-launcher"
           data-testid="fm-static-launcher"
           title="Open Actopus Folder Manager (Alt+F)"
           aria-label="Open Actopus Folder Manager"
-          onClick={props.onOpenHub}
+          onClick={() => controller.openHub()}
         >
           <ActopusMark size={22} />
         </button>
       )}
 
-      {state.modalOpen && (
+      {snapshot.modalOpen && (
         <div
           class="fm-hub-backdrop"
           data-testid="fm-hub-backdrop"
-          onClick={props.onCloseHub}
+          onClick={() => controller.closeHub()}
         >
           <div
             class="fm-hub-modal"
@@ -144,60 +163,56 @@ export function PortalRoot(props: PortalRootProps) {
             data-testid="fm-hub-modal"
             onClick={(e) => e.stopPropagation()}
           >
-            <SidebarTree state={state} actions={sidebarActions} />
+            <SidebarTree snapshot={snapshot} controller={controller} />
             <div class="fm-hub-main" data-testid="fm-embedded-view-pane">
-              <EmbeddedFolderView state={state} actions={folderViewActions} />
+              <EmbeddedFolderView snapshot={snapshot} controller={controller} />
             </div>
           </div>
         </div>
       )}
 
-      {state.modal.kind === 'bulk-organizer' && (
-        <BulkOrganizerModal
-          state={state}
-          onClose={onCloseModal}
-          onBulkMove={props.onBulkMove}
-          onBulkArchive={props.onBulkArchive}
-          onBulkAddTag={props.onBulkAddTag}
-        />
+      {modal.kind === 'bulk-organizer' && (
+        <BulkOrganizerModal snapshot={snapshot} controller={controller} />
       )}
 
-      {state.modal.kind === 'smart-group' && (
+      {modal.kind === 'smart-group' && (
         <SmartGroupModal
-          editing={state.modal.editing}
-          onClose={onCloseModal}
-          onSave={props.onSaveSmartGroup}
-          onDelete={props.onDeleteSmartGroup}
+          editing={modal.editing}
+          snapshot={snapshot}
+          controller={controller}
         />
       )}
 
-      {state.modal.kind === 'delete-folder' && (
-        <div class="fm-backdrop" onClick={onCloseModal}>
+      {modal.kind === 'delete-folder' && (
+        <div class="fm-backdrop" onClick={() => controller.closeModal()}>
           <div
             class="fm-modal"
             data-testid="fm-delete-folder-modal"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 style={{ margin: 0 }}>Delete Managed Folder “{state.modal.folder.name}”?</h3>
+            <h3 style={{ margin: 0 }}>Delete Managed Folder “{modal.folder.name}”?</h3>
+            {snapshot.error && (
+              <ErrorBanner
+                error={snapshot.error}
+                onDismiss={() => controller.dismissError()}
+              />
+            )}
             <p style={{ margin: 0 }}>
-              This will promote <strong>{state.modal.childCount}</strong> child folder(s) and{' '}
-              <strong>{state.modal.workflowCount}</strong> workflow assignment(s){' '}
-              {state.modal.folder.parentId ? 'to its parent folder' : 'to Unassigned'}. Workflows in
+              This will promote <strong>{modal.childCount}</strong> child folder(s) and{' '}
+              <strong>{modal.workflowCount}</strong> workflow assignment(s){' '}
+              {modal.folder.parentId ? 'to its parent folder' : 'to Unassigned'}. Workflows in
               n8n will <strong>not</strong> be deleted.
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-              <button type="button" class="fm-btn" onClick={onCloseModal}>
+              <button type="button" class="fm-btn" onClick={() => controller.closeModal()}>
                 Cancel
               </button>
               <button
                 type="button"
                 class="fm-btn fm-btn-danger"
                 data-testid="fm-confirm-delete-folder"
-                onClick={() => {
-                  const id = state.modal.kind === 'delete-folder' ? state.modal.folder.id : '';
-                  onCloseModal();
-                  if (id) void props.onConfirmDeleteFolder(id);
-                }}
+                disabled={snapshot.busyAction !== null}
+                onClick={() => void controller.confirmDeleteFolder(modal.folder.id)}
               >
                 Delete Folder
               </button>
@@ -206,15 +221,15 @@ export function PortalRoot(props: PortalRootProps) {
         </div>
       )}
 
-      {state.modal.kind === 'edit-tags' && (
+      {modal.kind === 'edit-tags' && (
         <TagsEditorModal
-          workflow={state.modal.workflow}
-          allTags={state.tags}
-          onClose={onCloseModal}
-          onSave={(tagNames) => {
-            const wf = state.modal.kind === 'edit-tags' ? state.modal.workflow : null;
-            return wf ? props.onSaveWorkflowTags(wf, tagNames) : Promise.resolve();
-          }}
+          workflow={modal.workflow}
+          allTags={snapshot.tags}
+          error={snapshot.error}
+          busy={snapshot.busyAction !== null}
+          onDismissError={() => controller.dismissError()}
+          onClose={() => controller.closeModal()}
+          onSave={(tagNames) => controller.saveWorkflowTags(modal.workflow, tagNames)}
         />
       )}
     </>
