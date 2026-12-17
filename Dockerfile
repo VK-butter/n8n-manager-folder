@@ -3,13 +3,13 @@ WORKDIR /app
 
 RUN corepack enable
 
-COPY package.json pnpm-workspace.yaml tsconfig.base.json ./
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/tsconfig.json ./packages/shared/
 COPY packages/server/package.json packages/server/tsconfig.json ./packages/server/
 COPY packages/frontend/package.json packages/frontend/tsconfig.json packages/frontend/vite.config.ts ./packages/frontend/
-COPY packages/mascot/package.json packages/mascot/tsconfig.json packages/mascot/vite.config.ts ./packages/mascot/
+COPY packages/mascot/package.json packages/mascot/tsconfig.json ./packages/mascot/
 
-RUN pnpm install
+RUN pnpm install --frozen-lockfile
 
 COPY packages/shared ./packages/shared
 COPY packages/frontend ./packages/frontend
@@ -38,5 +38,10 @@ COPY --from=builder /app/packages/server/dist ./packages/server/dist
 COPY --from=builder /app/packages/server/node_modules ./packages/server/node_modules
 COPY --from=builder /app/packages/frontend/dist/plugin.js ./packages/frontend/dist/plugin.js
 
+RUN mkdir -p /data && chown -R node:node /app /data
+
+USER node
+
 EXPOSE 3000
+HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 CMD node -e "fetch('http://127.0.0.1:3000/_folder-manager/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "packages/server/dist/index.js"]

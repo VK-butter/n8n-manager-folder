@@ -111,7 +111,7 @@ export class SqliteFolderStore implements FolderStore {
       fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(this.dbPath);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 
     const currentDir = path.dirname(fileURLToPath(import.meta.url));
     const migrationPath = path.join(currentDir, 'migrations', '001_init.sql');
