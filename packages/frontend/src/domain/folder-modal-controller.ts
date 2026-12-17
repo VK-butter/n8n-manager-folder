@@ -581,12 +581,25 @@ export class FolderModalController {
         this.opts.n8nHost.listTags(),
       ]);
       const workflows = await this.opts.n8nHost.listWorkflows(tags);
-      const dependenciesByWorkflow = await this.opts.n8nHost
-        .getWorkflowDependencies(workflows.map((w) => w.id))
-        .catch(() => ({}));
+      let dependenciesByWorkflow: WorkflowDependenciesMap = {};
+      let dependencyError: string | null = null;
+      try {
+        dependenciesByWorkflow = await this.opts.n8nHost.getWorkflowDependencies(
+          workflows.map((w) => w.id),
+        );
+      } catch (err) {
+        const status = (err as { status?: number }).status;
+        if (status === 401) {
+          throw err;
+        }
+        if (status !== 404) {
+          dependencyError =
+            err instanceof Error ? err.message : 'Unable to load workflow dependencies';
+        }
+      }
       this.commit({
         loading: false,
-        error: null,
+        error: dependencyError,
         loadError: null,
         folders: boot.folders,
         assignments: boot.assignments,

@@ -16,7 +16,7 @@ describe('N8nRestClient.getWorkflowDependencies chunking', () => {
     vi.restoreAllMocks();
   });
 
-  it('chunks workflow IDs in batches of 200 and merges all dependency entries', async () => {
+  it('chunks workflow IDs in batches of <=100 and merges all dependency entries', async () => {
     const batchSizes: number[] = [];
     const urls: string[] = [];
 
@@ -43,8 +43,10 @@ describe('N8nRestClient.getWorkflowDependencies chunking', () => {
       '/rest/workflow-dependencies/details',
       '/rest/workflow-dependencies/details',
       '/rest/workflow-dependencies/details',
+      '/rest/workflow-dependencies/details',
+      '/rest/workflow-dependencies/details',
     ]);
-    expect(batchSizes).toEqual([200, 200, 50]);
+    expect(batchSizes).toEqual([100, 100, 100, 100, 50]);
     expect(Object.keys(merged)).toHaveLength(450);
     expect(merged['wf-0']?.dependencies).toEqual([{ id: 'callee-wf-0', type: 'workflowCall' }]);
     expect(merged['wf-449']?.dependencies).toEqual([

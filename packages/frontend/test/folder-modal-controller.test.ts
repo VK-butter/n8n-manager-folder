@@ -431,3 +431,103 @@ describe('FolderModalController', () => {
     expect(controller.getSnapshot().modal.kind).toBe('none');
   });
 });
+
+describe('Issue #19: dependency error surfacing', () => {
+  it('surfaces non-401/non-404 dependency errors in snapshot.error while keeping hydrated workflows/folders and loadError null', async () => {
+    const folder: ManagedFolder = {
+      id: 'f-etl',
+      name: 'ETL',
+      parentId: null,
+      sortOrder: 0,
+      createdAt: '',
+      updatedAt: '',
+    };
+    const workflow: WorkflowSummary = {
+      id: 'w1',
+      name: 'etl__orders',
+      active: true,
+      isArchived: false,
+      updatedAt: '2026-12-17T01:00:00Z',
+      tags: [],
+    };
+    const { controller, n8nHost } = createHarness({
+      folders: [folder],
+      assignments: [{ workflowId: 'w1', folderId: 'f-etl', assignedAt: '' }],
+      workflows: [workflow],
+    });
+
+    vi.mocked(n8nHost.getWorkflowDependencies).mockRejectedValueOnce(
+      Object.assign(new Error('resourceIds must contain no more than 100 elements'), {
+        status: 400,
+      }),
+    );
+
+    await controller.refreshData();
+
+    const snap = controller.getSnapshot();
+    expect(snap.loading).toBe(false);
+    expect(snap.error).toBe('resourceIds must contain no more than 100 elements');
+    expect(snap.loadError).toBeNull();
+    expect(snap.workflows.map((w) => w.id)).toEqual(['w1']);
+    expect(snap.folders.map((f) => f.id)).toEqual(['f-etl']);
+    expect(snap.assignments).toHaveLength(1);
+    expect(snap.dependenciesByWorkflow).toEqual({});
+
+    controller.dismissError();
+    expect(controller.getSnapshot().error).toBeNull();
+  });
+
+  it('preserves silent 401 loadError behavior when dependency lookup returns 401', async () => {
+    const { controller, n8nHost } = createHarness({
+      workflows: [
+        {
+          id: 'w1',
+          name: 'ops__notifier',
+          active: true,
+          isArchived: false,
+          updatedAt: '2026-12-17T01:00:00Z',
+          tags: [],
+        },
+      ],
+    });
+
+    vi.mocked(n8nHost.getWorkflowDependencies).mockRejectedValueOnce(
+      Object.assign(new Error('Unauthorized'), { status: 401 }),
+    );
+
+    await controller.refreshData();
+
+    const snap = controller.getSnapshot();
+    expect(snap.loading).toBe(false);
+    expect(snap.error).toBeNull();
+    expect(snap.loadError).toBe('n8n says that you are not signed in. Sign in again.');
+  });
+
+  it('degrades silently without setting error when dependency lookup returns 404', async () => {
+    const { controller, n8nHost } = createHarness({
+      workflows: [
+        {
+          id: 'w1',
+          name: 'ops__notifier',
+          active: true,
+          isArchived: false,
+          updatedAt: '2026-12-17T01:00:00Z',
+          tags: [],
+        },
+      ],
+    });
+
+    vi.mocked(n8nHost.getWorkflowDependencies).mockRejectedValueOnce(
+      Object.assign(new Error('Not Found'), { status: 404 }),
+    );
+
+    await controller.refreshData();
+
+    const snap = controller.getSnapshot();
+    expect(snap.loading).toBe(false);
+    expect(snap.error).toBeNull();
+    expect(snap.loadError).toBeNull();
+    expect(snap.workflows.map((w) => w.id)).toEqual(['w1']);
+    expect(snap.dependenciesByWorkflow).toEqual({});
+  });
+});

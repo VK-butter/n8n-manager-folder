@@ -377,31 +377,44 @@ export class N8nRestClient implements N8nHostPort {
 
   async getWorkflowDependencies(workflowIds: string[]): Promise<WorkflowDependenciesMap> {
     if (workflowIds.length === 0) return {};
+    const DEPENDENCY_BATCH_SIZE = 100;
+    const DEPENDENCY_CONCURRENCY = 4;
+    const chunks: string[][] = [];
+    for (let i = 0; i < workflowIds.length; i += DEPENDENCY_BATCH_SIZE) {
+      chunks.push(workflowIds.slice(i, i + DEPENDENCY_BATCH_SIZE));
+    }
+
     const merged: WorkflowDependenciesMap = {};
-    const batchSize = 200;
-    try {
-      for (let i = 0; i < workflowIds.length; i += batchSize) {
-        const chunk = workflowIds.slice(i, i + batchSize);
-        const payload = await this.request<unknown>('/workflow-dependencies/details', {
-          method: 'POST',
-          body: JSON.stringify({
-            resourceIds: chunk,
-            resourceType: 'workflow',
-          }),
-        });
-        const unwrapped = unwrapData<WorkflowDependenciesMap>(payload);
-        if (unwrapped && typeof unwrapped === 'object') {
-          Object.assign(merged, unwrapped);
+    let nextIndex = 0;
+    const workerCount = Math.min(DEPENDENCY_CONCURRENCY, chunks.length);
+
+    const runWorker = async () => {
+      while (nextIndex < chunks.length) {
+        const chunk = chunks[nextIndex];
+        nextIndex += 1;
+        try {
+          const payload = await this.request<unknown>('/workflow-dependencies/details', {
+            method: 'POST',
+            body: JSON.stringify({
+              resourceIds: chunk,
+              resourceType: 'workflow',
+            }),
+          });
+          const unwrapped = unwrapData<WorkflowDependenciesMap>(payload);
+          if (unwrapped && typeof unwrapped === 'object') {
+            Object.assign(merged, unwrapped);
+          }
+        } catch (err) {
+          const status = (err as { status?: number }).status;
+          // Older n8n 2.x instances without the dependency index return 404
+          if (status !== 404) {
+            throw err;
+          }
         }
       }
-      return merged;
-    } catch (err) {
-      const status = (err as { status?: number }).status;
-      // n8n 2.x or instances without the dependency index return 404/400/403
-      if (status === 404 || status === 400 || status === 403) {
-        return merged;
-      }
-      throw err;
-    }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    return merged;
   }
 }
