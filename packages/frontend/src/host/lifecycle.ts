@@ -537,10 +537,6 @@ export function startPlugin(): HostController {
       }
     }
     renderAll();
-
-    if (isAuthenticatedAppPath(window.location.pathname) && !dataLoaded) {
-      void refreshData();
-    }
   };
 
   // Register synchronous external hooks in <head> before Vue mounts
@@ -555,9 +551,6 @@ export function startPlugin(): HostController {
       if (state.modalOpen) {
         setHubOpen(false);
       }
-      if (isAuthenticatedAppPath(window.location.pathname)) {
-        void refreshData();
-      }
     } catch (err) {
       fallback.trigger(err instanceof Error ? err.message : 'routeChange hook failed');
     }
@@ -568,7 +561,11 @@ export function startPlugin(): HostController {
     hooks.workflow[op] = hooks.workflow[op] || [];
     hooks.workflow[op]!.push(() => {
       try {
-        if (dataLoaded) void refreshData();
+        if (state.modalOpen) {
+          void refreshData();
+        } else {
+          dataLoaded = false;
+        }
       } catch (err) {
         fallback.trigger(err instanceof Error ? err.message : `${op} hook failed`);
       }

@@ -75,7 +75,7 @@ function getBlockFaces(
   w: number,
   d: number,
   h: number,
-): { top: string; left: string; right: string; cx: number; cy: number; topY: number; botY: number } {
+): { top: string; left: string; right: string; cx: number; cy: number } {
   const hw = w / 2;
   const hd = d / 2;
   const p01 = isoProject(gx - hw, gy + hd, 0);
@@ -97,8 +97,6 @@ function getBlockFaces(
     right: pts([p10, p11, t11, t10]),
     cx: center.x,
     cy: center.y,
-    topY: t00.y,
-    botY: p11.y,
   };
 }
 
@@ -617,7 +615,6 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
             {layout.nodes.map(({ node, gx, gy }) => {
               const isSelected = activeNode?.id === node.id;
               const isDimmed = Boolean(focusId && !connectedNodeIds.has(node.id));
-              const h = node.kind === 'data-table' ? 16 : node.kind === 'credential' ? 13 : isSelected ? 22 : 17;
               const base = isoProject(gx, gy, 0);
               const labelY = base.y + 18;
               return (

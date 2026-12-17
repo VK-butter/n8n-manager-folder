@@ -1,5 +1,4 @@
 :host {
-  --ground: #000000;
   --surface-modal: #111111;
   --surface-sidebar: #1b1b1b;
   --surface-row: #171717;
@@ -10,7 +9,6 @@
   --line: #242424;
   --line-strong: #2f2f2f;
   --ink-primary: #f5f5f5;
-  --ink-white: #ffffff;
   --ink-secondary: #a1a1aa;
   --ink-muted: #8b8b95;
   --ink-icon: #71717a;
@@ -55,7 +53,6 @@
 }
 
 :host([data-theme="light"]) {
-  --ground: #f3f4f6;
   --surface-modal: #ffffff;
   --surface-sidebar: #f7f7f9;
   --surface-row: #f9fafb;
@@ -66,7 +63,6 @@
   --line: #e2e4ea;
   --line-strong: #cfd4de;
   --ink-primary: #14151a;
-  --ink-white: #14151a;
   --ink-secondary: #525866;
   --ink-muted: #666d7e;
   --ink-icon: #6b7280;
@@ -594,13 +590,6 @@
 .fm-subfolder-pill:hover {
   background: var(--surface-row);
   color: var(--ink-primary);
-}
-
-.fm-subfolder-pill.is-active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
-  font-weight: 500;
 }
 
 .fm-toolbar-actions {

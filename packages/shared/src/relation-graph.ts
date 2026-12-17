@@ -62,7 +62,6 @@ export interface RelationGraphResult {
   edges: RelationGraphEdge[];
   workflowRelationCounts: Record<string, WorkflowRelationCount>;
   hasWorkflowRelations: boolean;
-  hasAnyRelations: boolean;
 }
 
 export interface BuildFolderRelationGraphInput {
@@ -348,7 +347,6 @@ export function buildFolderRelationGraph(
   );
 
   const hasWorkflowRelations = workflowEdges.length > 0;
-  const hasAnyRelations = edges.length > 0;
   const workflowRelationCounts = computeWorkflowRelationCounts(allWorkflows, dependenciesByWorkflow);
 
   return {
@@ -356,6 +354,5 @@ export function buildFolderRelationGraph(
     edges,
     workflowRelationCounts,
     hasWorkflowRelations,
-    hasAnyRelations,
   };
 }

@@ -114,7 +114,6 @@ describe('buildFolderRelationGraph', () => {
       assignments,
     });
     expect(off.hasWorkflowRelations).toBe(false);
-    expect(off.hasAnyRelations).toBe(false);
     expect(off.edges).toHaveLength(0);
 
     const on = buildFolderRelationGraph({
@@ -127,7 +126,6 @@ describe('buildFolderRelationGraph', () => {
       includeCredentials: true,
     });
     expect(on.hasWorkflowRelations).toBe(false);
-    expect(on.hasAnyRelations).toBe(true);
     expect(on.edges).toHaveLength(2);
     expect(on.nodes.map((n) => n.kind)).toEqual(['workflow', 'credential', 'data-table']);
   });

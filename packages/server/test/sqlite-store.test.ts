@@ -1,3 +1,7 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { StoreError } from '../src/store/folder-store.js';
 import { SqliteFolderStore } from '../src/store/sqlite-store.js';
@@ -100,5 +104,56 @@ describe('SqliteFolderStore', () => {
     const updatedSg = await store.updateSmartGroup(sg.id, { name: 'Shared Libs' });
     expect(updatedSg.name).toBe('Shared Libs');
     expect(await store.deleteSmartGroup(sg.id)).toBe(true);
+  });
+
+  it('waits out transient SQLite write locks instead of failing immediately with SQLITE_BUSY', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'n8n-fm-sqlite-busy-'));
+    const dbPath = path.join(tmpDir, 'folders.db');
+    const fileStore = new SqliteFolderStore(dbPath);
+    await fileStore.init();
+
+    let child: ReturnType<typeof spawn> | null = null;
+    try {
+      const childScript = `
+        import { DatabaseSync } from 'node:sqlite';
+        const db = new DatabaseSync(${JSON.stringify(dbPath)});
+        db.exec('BEGIN IMMEDIATE');
+        process.stdout.write('LOCKED\\n');
+        setTimeout(() => {
+          db.exec('COMMIT');
+          db.close();
+          process.exit(0);
+        }, 250);
+      `;
+      child = spawn(process.execPath, ['--input-type=module', '-e', childScript], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      const proc = child;
+
+      await new Promise<void>((resolve, reject) => {
+        let out = '';
+        proc.stdout?.on('data', (chunk) => {
+          out += String(chunk);
+          if (out.includes('LOCKED')) resolve();
+        });
+        proc.on('error', reject);
+        proc.on('exit', (code) => {
+          if (!out.includes('LOCKED')) reject(new Error(`Lock holder exited early (${code})`));
+        });
+      });
+
+      const created = await fileStore.createFolder({
+        name: 'AfterLock',
+        parentId: null,
+        sortOrder: 0,
+      });
+      expect(created.name).toBe('AfterLock');
+    } finally {
+      if (child && child.exitCode === null) {
+        await new Promise<void>((resolve) => child!.once('exit', () => resolve()));
+      }
+      await fileStore.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

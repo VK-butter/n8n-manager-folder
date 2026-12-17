@@ -51,9 +51,6 @@ importers:
       happy-dom:
         specifier: ^17.4.4
         version: 17.6.3
-      vite:
-        specifier: ^6.2.2
-        version: 6.4.6(@types/node@22.20.8)
 
   packages/server:
     dependencies:

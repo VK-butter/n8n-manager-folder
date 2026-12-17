@@ -369,21 +369,29 @@ export class N8nRestClient {
 
   async getWorkflowDependencies(workflowIds: string[]): Promise<WorkflowDependenciesMap> {
     if (workflowIds.length === 0) return {};
+    const merged: WorkflowDependenciesMap = {};
+    const batchSize = 200;
     try {
-      const payload = await this.request<unknown>('/workflow-dependencies/details', {
-        method: 'POST',
-        body: JSON.stringify({
-          resourceIds: workflowIds,
-          resourceType: 'workflow',
-        }),
-      });
-      const unwrapped = unwrapData<WorkflowDependenciesMap>(payload);
-      return unwrapped && typeof unwrapped === 'object' ? unwrapped : {};
+      for (let i = 0; i < workflowIds.length; i += batchSize) {
+        const chunk = workflowIds.slice(i, i + batchSize);
+        const payload = await this.request<unknown>('/workflow-dependencies/details', {
+          method: 'POST',
+          body: JSON.stringify({
+            resourceIds: chunk,
+            resourceType: 'workflow',
+          }),
+        });
+        const unwrapped = unwrapData<WorkflowDependenciesMap>(payload);
+        if (unwrapped && typeof unwrapped === 'object') {
+          Object.assign(merged, unwrapped);
+        }
+      }
+      return merged;
     } catch (err) {
       const status = (err as { status?: number }).status;
       // n8n 2.x or instances without the dependency index return 404/400/403
       if (status === 404 || status === 400 || status === 403) {
-        return {};
+        return merged;
       }
       throw err;
     }
