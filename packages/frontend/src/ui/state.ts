@@ -3,6 +3,7 @@ import type {
   PinnedItem,
   SmartGroup,
   WorkflowAssignment,
+  WorkflowDependenciesMap,
   WorkflowSummary,
 } from '@n8n-fm/shared';
 import type { ActiveFolderView, ViewPreferences } from '../host/prefs.js';
@@ -17,9 +18,13 @@ export interface PluginState {
   smartGroups: SmartGroup[];
   workflows: WorkflowSummary[];
   tags: N8nTag[];
-  activeView: ActiveFolderView | null;
-  collapsedRail: boolean;
-  flyoutOpen: boolean;
+  dependenciesByWorkflow: WorkflowDependenciesMap;
+  selectedNodeId: string | null;
+  showDataTables: boolean;
+  showCredentials: boolean;
+  activeView: ActiveFolderView;
+  modalOpen: boolean;
+  mascotFallback: boolean;
   prefs: ViewPreferences;
   modal:
     | { kind: 'none' }

@@ -20,9 +20,15 @@ importers:
 
   packages/frontend:
     dependencies:
+      '@n8n-fm/mascot':
+        specifier: workspace:*
+        version: link:../mascot
       '@n8n-fm/shared':
         specifier: workspace:*
         version: link:../shared
+      lucide-preact:
+        specifier: ^0.475.0
+        version: 0.475.0(preact@10.29.8)
       preact:
         specifier: ^10.26.4
         version: 10.29.8
@@ -786,6 +792,11 @@ packages:
 
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
+
+  lucide-preact@0.475.0:
+    resolution: {integrity: sha512-i3Os0TOIJxe/UEN8XVyZxjPjpqgeWLZxT/7Pr5m5BilVwnpxQjojQq1UHVRl6hgF+VRDb5sgU149hKJnX+mwOA==}
+    peerDependencies:
+      preact: ^10.5.13
 
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
@@ -1756,6 +1767,10 @@ snapshots:
   lru-cache@5.1.1:
     dependencies:
       yallist: 3.1.1
+
+  lucide-preact@0.475.0(preact@10.29.8):
+    dependencies:
+      preact: 10.29.8
 
   magic-string@0.30.21:
     dependencies:

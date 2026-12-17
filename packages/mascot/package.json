@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": "./src/launcher.ts",
+  "types": "./src/launcher.ts",
+  "exports": {
+    ".": "./src/launcher.ts"
+  },
   "scripts": {
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",

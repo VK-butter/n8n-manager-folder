@@ -8,17 +8,9 @@ export interface HostVersionInfo {
   restEndpointPrefix: string;
 }
 
-export interface HostDomAnchors {
-  sideMenu: HTMLElement;
-  sidebarSlot: HTMLElement;
-  mainContent: HTMLElement;
-}
-
-export const TREE_HOST_ATTR = 'data-n8n-folder-tree-host';
-export const VIEW_HOST_ATTR = 'data-n8n-folder-view-host';
 export const PORTAL_HOST_ATTR = 'data-n8n-folder-portal-host';
+export const MASCOT_HOST_ATTR = 'data-n8n-mascot-host';
 export const FALLBACK_TOAST_ATTR = 'data-n8n-folder-fallback-toast';
-export const HIDDEN_ATTR = 'data-n8n-fm-hidden';
 
 export function readCspNonce(): string {
   const meta = document.querySelector<HTMLMetaElement>('meta[property="csp-nonce"]');
@@ -66,29 +58,17 @@ export function detectHostVersion(): HostVersionInfo {
   return { rawRelease, major, minor, patch, restEndpointPrefix };
 }
 
-export function isSidebarBearingPath(pathname: string): boolean {
-  const skipPrefixes = ['/signin', '/setup', '/signup', '/forgot-password', '/mfa', '/settings', '/workflows/demo'];
+export function isAuthenticatedAppPath(pathname: string): boolean {
+  const skipPrefixes = [
+    '/signin',
+    '/setup',
+    '/signup',
+    '/forgot-password',
+    '/change-password',
+    '/mfa',
+    '/workflows/demo',
+  ];
   return !skipPrefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-}
-
-/**
- * Resolves `#side-menu`, `#sidebar`, and the INNER `#content` slot safely across n8n 2.x and 3.x.
- * Avoids `document.querySelector('#content')`, which returns the OUTER `#content` wrapper in 2.50+/3.x.
- */
-export function resolveHostAnchors(): HostDomAnchors | null {
-  const sideMenu = document.getElementById('side-menu');
-  if (!sideMenu) return null;
-
-  const sidebarSlot = sideMenu.closest<HTMLElement>('#sidebar');
-  if (!sidebarSlot || !sidebarSlot.parentElement) return null;
-
-  const mainContent =
-    Array.from(sidebarSlot.parentElement.children).find(
-      (el): el is HTMLElement => el instanceof HTMLElement && el.id === 'content'
-    ) ?? null;
-  if (!mainContent) return null;
-
-  return { sideMenu, sidebarSlot, mainContent };
 }
 
 export function injectShadowStyles(shadowRoot: ShadowRoot, cssText: string, nonce: string): void {
@@ -108,13 +88,6 @@ export function injectShadowStyles(shadowRoot: ShadowRoot, cssText: string, nonc
   shadowRoot.appendChild(style);
 }
 
-export function restoreNativeMainContent(mainContent?: HTMLElement | null): void {
-  const scope = mainContent ?? document;
-  scope.querySelectorAll<HTMLElement>(`[${HIDDEN_ATTR}]`).forEach((el) => {
-    el.removeAttribute(HIDDEN_ATTR);
-  });
-}
-
 export class GracefulFallbackController {
   private triggered = false;
   private cleanups: Array<() => void> = [];
@@ -129,13 +102,11 @@ export class GracefulFallbackController {
     this.cleanups.push(fn);
   }
 
-  trigger(reason: string): void {
+  trigger(reason: string, options?: { forceToast?: boolean }): void {
     if (this.triggered) return;
     this.triggered = true;
 
     console.warn(`[n8n-manager-folder] Graceful Fallback activated (${this.versionInfo.rawRelease}):`, reason);
-
-    restoreNativeMainContent();
 
     for (const cleanup of this.cleanups) {
       try {
@@ -147,16 +118,16 @@ export class GracefulFallbackController {
     this.cleanups = [];
 
     document
-      .querySelectorAll(`[${TREE_HOST_ATTR}], [${VIEW_HOST_ATTR}], [${PORTAL_HOST_ATTR}]`)
+      .querySelectorAll(`[${PORTAL_HOST_ATTR}], [${MASCOT_HOST_ATTR}]`)
       .forEach((node) => node.remove());
 
-    this.showOncePerVersionToast(reason);
+    this.showOncePerVersionToast(reason, options?.forceToast);
   }
 
-  private showOncePerVersionToast(reason: string): void {
+  private showOncePerVersionToast(reason: string, forceToast = false): void {
     const versionKey = this.versionInfo.rawRelease || 'unknown';
     const prefs = loadPrefs();
-    if (prefs.dismissedFallbackVersions.includes(versionKey)) {
+    if (!forceToast && prefs.dismissedFallbackVersions.includes(versionKey)) {
       return;
     }
 

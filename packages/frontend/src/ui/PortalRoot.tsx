@@ -1,26 +1,21 @@
 import { useState } from 'preact/hooks';
-import type { WorkflowSummary } from '@n8n-fm/shared';
+import type { SmartGroupRule, WorkflowSummary } from '@n8n-fm/shared';
 import type { PluginState } from './state.js';
 import { BulkOrganizerModal } from './BulkOrganizerModal.js';
+import { EmbeddedFolderView, type FolderViewActions } from './EmbeddedFolderView.js';
+import { ActopusMark, Check, X } from './Icons.js';
 import { SidebarTree, type SidebarActions } from './SidebarTree.js';
 import { SmartGroupModal } from './SmartGroupModal.js';
 
 interface PortalRootProps {
   state: PluginState;
   sidebarActions: SidebarActions;
+  folderViewActions: FolderViewActions;
+  onOpenHub: () => void;
+  onCloseHub: () => void;
   onCloseModal: () => void;
   onConfirmDeleteFolder: (folderId: string) => Promise<void>;
-  onSaveSmartGroup: (
-    name: string,
-    rule: Parameters<typeof SmartGroupModal>[0]['onSave'] extends (
-      n: string,
-      r: infer R,
-      id?: string
-    ) => Promise<void>
-      ? R
-      : never,
-    existingId?: string
-  ) => Promise<void>;
+  onSaveSmartGroup: (name: string, rule: SmartGroupRule, existingId?: string) => Promise<void>;
   onDeleteSmartGroup: (id: string) => Promise<void>;
   onBulkMove: (workflowIds: string[], folderId: string | null) => Promise<void>;
   onBulkArchive: (workflowIds: string[], archive: boolean) => Promise<void>;
@@ -46,7 +41,7 @@ function TagsEditorModal({
 
   const toggle = (name: string) => {
     setSelected((prev) =>
-      prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]
+      prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name],
     );
   };
 
@@ -62,14 +57,15 @@ function TagsEditorModal({
       <div class="fm-modal" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3 style={{ margin: 0 }}>Tags: {workflow.name}</h3>
-          <button type="button" class="fm-icon-btn" onClick={onClose}>
-            ✕
+          <button type="button" class="fm-icon-btn" aria-label="Close" onClick={onClose}>
+            <X size={15} />
           </button>
         </div>
 
         <div style={{ display: 'flex', gap: '6px' }}>
           <input
             class="fm-input"
+            style={{ flex: 1 }}
             placeholder="Create or add tag..."
             value={newTag}
             onInput={(e) => setNewTag((e.target as HTMLInputElement).value)}
@@ -92,8 +88,8 @@ function TagsEditorModal({
                 class={`fm-btn fm-btn-sm ${active ? 'fm-btn-primary' : ''}`}
                 onClick={() => toggle(name)}
               >
-                {active ? '✓ ' : ''}
-                {name}
+                {active && <Check size={12} />}
+                <span>{name}</span>
               </button>
             );
           })}
@@ -117,22 +113,42 @@ function TagsEditorModal({
 }
 
 export function PortalRoot(props: PortalRootProps) {
-  const { state, sidebarActions, onCloseModal } = props;
+  const { state, sidebarActions, folderViewActions, onCloseModal } = props;
 
   return (
     <>
-      {state.collapsedRail && state.flyoutOpen && (
-        <div class="fm-flyout" data-testid="fm-collapsed-flyout">
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '4px' }}>
-            <button
-              type="button"
-              class="fm-icon-btn"
-              onClick={() => sidebarActions.onToggleFlyout(false)}
-            >
-              ✕
-            </button>
+      {state.mascotFallback && !state.modalOpen && (
+        <button
+          type="button"
+          class="fm-static-launcher"
+          data-testid="fm-static-launcher"
+          title="Open Actopus Folder Manager (Alt+F)"
+          aria-label="Open Actopus Folder Manager"
+          onClick={props.onOpenHub}
+        >
+          <ActopusMark size={22} />
+        </button>
+      )}
+
+      {state.modalOpen && (
+        <div
+          class="fm-hub-backdrop"
+          data-testid="fm-hub-backdrop"
+          onClick={props.onCloseHub}
+        >
+          <div
+            class="fm-hub-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Actopus Folder Manager"
+            data-testid="fm-hub-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <SidebarTree state={state} actions={sidebarActions} />
+            <div class="fm-hub-main" data-testid="fm-embedded-view-pane">
+              <EmbeddedFolderView state={state} actions={folderViewActions} />
+            </div>
           </div>
-          <SidebarTree state={state} actions={sidebarActions} inFlyout />
         </div>
       )}
 

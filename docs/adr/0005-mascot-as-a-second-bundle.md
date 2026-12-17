@@ -1,6 +1,6 @@
 # ADR-0005: The Mascot Is a Second, Optional Bundle
 
-Status: accepted
+Status: superseded by [ADR-0004](./0004-frontend-bundle-and-shadow-dom.md) (merged into single `plugin.js` bundle with Actopus as the Folder Modal launcher)
 
 ## Context
 
@@ -26,7 +26,7 @@ ADR-0004 builds the whole embedded UI into one file and serves it from one endpo
    - If the store is not where it is expected, the hooks take over and only those details are lost.
 
 5. **Failure**:
-   - At its first error the Mascot removes itself and leaves one console warning. It shows no notice and does not set off the **Graceful Fallback** of the folder UI.
+   - Every way into the Mascot's code (hooks, messages, events, timers, frames) goes through one guard. At the first error the Mascot removes itself and leaves one console warning. It shows no notice and does not set off the **Graceful Fallback** of the folder UI.
 
 6. **View Preferences**:
    - Corner, hidden and paused are kept in `localStorage['n8n-fm:mascot:v1']`. The folder UI holds `n8n-fm:prefs:v1` in memory and writes it back whole, so a shared key would lose changes.

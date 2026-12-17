@@ -7,6 +7,9 @@
     "jsx": "react-jsx",
     "jsxImportSource": "preact",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "paths": {
+      "@n8n-fm/mascot": ["../mascot/src/launcher.ts"]
+    },
     "noEmit": true
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts"]

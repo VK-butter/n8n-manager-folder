@@ -9,6 +9,7 @@ export default defineConfig({
   plugins: [preact()],
   resolve: {
     alias: {
+      '@n8n-fm/mascot': path.resolve(currentDir, '../mascot/src/launcher.ts'),
       '@n8n-fm/shared': path.resolve(currentDir, '../shared/src/index.ts'),
     },
   },

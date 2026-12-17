@@ -1,4 +1,4 @@
-import type { WorkflowSummary } from '@n8n-fm/shared';
+import type { WorkflowDependenciesMap, WorkflowSummary } from '@n8n-fm/shared';
 
 export interface N8nTag {
   id: string;
@@ -286,5 +286,27 @@ export class N8nRestClient {
     await this.request(`/workflows/${encodeURIComponent(workflow.id)}`, {
       method: 'DELETE',
     });
+  }
+
+  async getWorkflowDependencies(workflowIds: string[]): Promise<WorkflowDependenciesMap> {
+    if (workflowIds.length === 0) return {};
+    try {
+      const payload = await this.request<unknown>('/workflow-dependencies/details', {
+        method: 'POST',
+        body: JSON.stringify({
+          resourceIds: workflowIds,
+          resourceType: 'workflow',
+        }),
+      });
+      const unwrapped = unwrapData<WorkflowDependenciesMap>(payload);
+      return unwrapped && typeof unwrapped === 'object' ? unwrapped : {};
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      // n8n 2.x or instances without the dependency index return 404/400/403
+      if (status === 404 || status === 400 || status === 403) {
+        return {};
+      }
+      throw err;
+    }
   }
 }

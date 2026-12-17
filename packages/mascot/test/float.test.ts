@@ -134,4 +134,40 @@ describe('floating Mascot', () => {
     window.removeEventListener('error', uncaught);
     warn.mockRestore();
   });
+
+  it('after its first error it stays silent, also where n8n keeps calling it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const leave = vi.fn();
+    const hook = vi.fn(() => {
+      throw new Error('broken');
+    });
+    const guarded = createGuard(leave)(hook);
+    guarded();
+    guarded();
+    expect([hook.mock.calls.length, leave.mock.calls.length, warn.mock.calls.length]).toEqual([1, 1, 1]);
+    warn.mockRestore();
+  });
+
+  it('calls onActivate on click and Enter/Space, but skips after a drag', () => {
+    const onActivate = vi.fn();
+    const custom = createFloatingMascot(() => {}, createGuard(() => custom.destroy()), onActivate);
+    custom.cover(false);
+    const body = $(custom, 'body');
+
+    expect(body.getAttribute('aria-label')).toBe('Open Actopus Folder Manager');
+    body.click();
+    body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(onActivate).toHaveBeenCalledTimes(3);
+
+    // Simulate pointer drag (>6px) followed by click -> should NOT activate
+    body.setPointerCapture = () => {};
+    body.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: 10, clientY: 10, pointerId: 1 }));
+    body.dispatchEvent(new PointerEvent('pointermove', { clientX: 40, clientY: 40, pointerId: 1 }));
+    body.dispatchEvent(new PointerEvent('pointerup', { clientX: 40, clientY: 40, pointerId: 1 }));
+    body.click();
+    expect(onActivate).toHaveBeenCalledTimes(3);
+
+    custom.destroy();
+  });
 });

@@ -78,10 +78,14 @@ export interface FloatingMascot {
   destroy(): void;
 }
 
-export function createFloatingMascot(onCorner: () => void, guard: Guard): FloatingMascot {
+export function createFloatingMascot(
+  onCorner: () => void,
+  guard: Guard,
+  onActivate?: () => void,
+): FloatingMascot {
   const prefs = loadPrefs();
   const listeners = new AbortController();
-  const on = <K extends keyof GlobalEventHandlersEventMap>(
+  const listen = <K extends keyof GlobalEventHandlersEventMap>(
     target: EventTarget,
     type: K,
     fn: (e: GlobalEventHandlersEventMap[K]) => void,
@@ -105,7 +109,7 @@ export function createFloatingMascot(onCorner: () => void, guard: Guard): Floati
   };
   const wrap = make('div', 'pet', root);
   // not a <button>: some browsers do not pass pointer events on to what is drawn inside one
-  const body = make('div', 'body', wrap, 'Wave to Actopus');
+  const body = make('div', 'body', wrap, onActivate ? 'Open Actopus Folder Manager' : 'Wave to Actopus');
   body.tabIndex = 0;
   body.setAttribute('role', 'button');
   const tools = make('div', 'tools', wrap);
@@ -168,8 +172,8 @@ export function createFloatingMascot(onCorner: () => void, guard: Guard): Floati
     backButton.hidden = !prefs.hidden;
     settle();
   };
-  on(reducedMotion, 'change', apply);
-  on(pauseButton, 'click', () => {
+  listen(reducedMotion, 'change', apply);
+  listen(pauseButton, 'click', () => {
     prefs.paused = !(prefs.paused ?? reducedMotion.matches);
     savePrefs(prefs);
     apply();
@@ -181,8 +185,8 @@ export function createFloatingMascot(onCorner: () => void, guard: Guard): Floati
     apply();
     if (focused) (hidden ? backButton : body).focus();
   };
-  on(hideButton, 'click', () => hide(true));
-  on(backButton, 'click', () => {
+  listen(hideButton, 'click', () => hide(true));
+  listen(backButton, 'click', () => {
     hide(false);
     greet();
   });
@@ -222,13 +226,13 @@ export function createFloatingMascot(onCorner: () => void, guard: Guard): Floati
   // ---------- drag and click ----------
   let grab: { dx: number; dy: number; fromX: number; fromY: number; moved: boolean } | null = null;
   let dragged = false; // swallow the click that ends a drag
-  on(body, 'pointerdown', (e) => {
+  listen(body, 'pointerdown', (e) => {
     if (e.button !== 0) return;
     grab = { dx: e.clientX - x, dy: e.clientY - y, fromX: e.clientX, fromY: e.clientY, moved: false };
     dragged = false;
     body.setPointerCapture(e.pointerId);
   });
-  on(body, 'pointermove', (e) => {
+  listen(body, 'pointermove', (e) => {
     if (!grab || (!grab.moved && Math.hypot(e.clientX - grab.fromX, e.clientY - grab.fromY) < 6)) return;
     if (!grab.moved) {
       grab.moved = dragged = true;
@@ -247,31 +251,35 @@ export function createFloatingMascot(onCorner: () => void, guard: Guard): Floati
     const right = x + SIZE / 2 > host.clientWidth / 2;
     moveTo(`${low ? 'b' : 't'}${right ? 'r' : 'l'}`);
   };
-  on(body, 'pointerup', drop);
-  on(body, 'pointercancel', drop);
+  listen(body, 'pointerup', drop);
+  listen(body, 'pointercancel', drop);
   /** It waves back; a click also acknowledges how the last run ended. */
   const greet = () => {
     if (state === 'error' || state === 'success') state = 'idle';
     once(hello);
   };
-  on(body, 'click', () => {
-    if (!dragged) greet();
+  listen(body, 'click', () => {
+    if (!dragged) {
+      greet();
+      onActivate?.();
+    }
     dragged = false;
   });
-  on(body, 'keydown', (e) => {
+  listen(body, 'keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
     greet();
+    onActivate?.();
   });
   // The mouse never takes the focus away from what the person was doing in n8n. Once the keyboard is on the Mascot,
   // the keys that work its controls are not canvas shortcuts (in n8n Tab adds a node); every other key stays n8n's.
-  on(root, 'mousedown', (e) => e.preventDefault());
+  listen(root, 'mousedown', (e) => e.preventDefault());
   for (const type of ['keydown', 'keyup'] as const) {
-    on(root, type, (e) => {
+    listen(root, type, (e) => {
       if (['Tab', 'Enter', ' '].includes(e.key)) e.stopPropagation();
     });
   }
-  on(window, 'pointermove', (e) => pet.lookAt(e.clientX, e.clientY), { capture: true, passive: true });
+  listen(window, 'pointermove', (e) => pet.lookAt(e.clientX, e.clientY), { capture: true, passive: true });
 
   [x, y] = spot(prefs.corner);
   host.dataset.corner = prefs.corner;

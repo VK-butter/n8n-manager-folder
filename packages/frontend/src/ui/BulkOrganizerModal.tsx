@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { X } from './Icons.js';
 import { buildFolderPathLabel, type PluginState } from './state.js';
 
 interface BulkOrganizerModalProps {
@@ -46,8 +47,8 @@ export function BulkOrganizerModal({
       <div class="fm-modal" data-testid="fm-bulk-modal" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3 style={{ margin: 0 }}>Bulk Organizer ({selectedIds.length} selected)</h3>
-          <button type="button" class="fm-icon-btn" onClick={onClose}>
-            ✕
+          <button type="button" class="fm-icon-btn" aria-label="Close" onClick={onClose}>
+            <X size={15} />
           </button>
         </div>
 

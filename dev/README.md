@@ -1,6 +1,6 @@
 # Local Development Harness (n8n CE + Caddy + Folder Service)
 
-This harness runs an unregistered, offline-safe `n8n` Community Edition instance behind Caddy on `http://localhost:8088`, routing `/_folder-manager/*` to the **Folder Service** on the same origin and loading the embedded UI and the optional **Mascot** via `EXTERNAL_FRONTEND_HOOKS_URLS=/_folder-manager/plugin.js;/_folder-manager/mascot.js`.
+This harness runs an unregistered, offline-safe `n8n` Community Edition instance behind Caddy on `http://localhost:8088`, routing `/_folder-manager/*` to the **Folder Service** on the same origin and loading the single embedded bundle (Folder Manager Float Modal + Actopus launcher) via `EXTERNAL_FRONTEND_HOOKS_URLS=/_folder-manager/plugin.js`.
 
 ## Quick Start
 
@@ -25,10 +25,10 @@ docker compose -f dev/docker-compose.yml up -d --build
 # 1. Folder Service health
 Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8088/_folder-manager/api/health
 
-# 2. CSP nonce & external frontend hook injection (one script tag per bundle)
+# 2. CSP nonce & external frontend hook injection
 $res = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8088/
 $res.Headers["Content-Security-Policy"]
-$res.Content | Select-String -Pattern "plugin\.js", "mascot\.js"
+$res.Content | Select-String -Pattern "plugin\.js"
 ```
 
 ## Reset Local State

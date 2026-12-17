@@ -1,16 +1,12 @@
 # n8n-manager-folder
 
-An open-source, offline-first embedded sidebar folder and workflow grouping extension for self-hosted **n8n Community Edition**.
+An open-source, offline-first Actopus floating modal folder and workflow grouping extension for self-hosted **n8n Community Edition**.
 
-It runs as a lightweight self-contained **Folder Service** sidecar behind your existing reverse proxy (Caddy/Nginx) and mounts directly into n8n's native UI via `EXTERNAL_FRONTEND_HOOKS_URLS` — requiring **no n8n code fork**, **no n8n license (`feat:folders`)**, **no outbound internet**, and **no direct writes to n8n's database**.
+It runs as a lightweight self-contained **Folder Service** sidecar behind your existing reverse proxy (Caddy/Nginx) and loads into n8n's native UI via a single `EXTERNAL_FRONTEND_HOOKS_URLS=/_folder-manager/plugin.js` entry — requiring **no n8n code fork**, **no n8n license (`feat:folders`)**, **no outbound internet**, and **no direct writes to n8n's database**.
 
-## Mascot (optional)
+## Actopus Floating Launcher
 
-Actopus, an animated octopus that floats in a corner of n8n and shows what the run on screen is doing. It is a file of its own, so folders work the same with or without it. To turn it on, add `mascot.js` to n8n's environment and restart n8n:
-
-```
-EXTERNAL_FRONTEND_HOOKS_URLS=/_folder-manager/plugin.js;/_folder-manager/mascot.js
-```
+Actopus, an animated octopus that floats in a corner of n8n, shows what the run on screen is doing, and serves as the primary button to open the **Folder Modal** (or press `Alt+F` from any page). Everything ships inside the single `plugin.js` bundle (`EXTERNAL_FRONTEND_HOOKS_URLS=/_folder-manager/plugin.js`), with a static launcher fallback if the animation guard trips:
 
 | When | The Mascot |
 | --- | --- |
@@ -19,7 +15,7 @@ EXTERNAL_FRONTEND_HOOKS_URLS=/_folder-manager/plugin.js;/_folder-manager/mascot.
 | the run waits, or listens for a test webhook | thinks |
 | the run succeeds | cheers, then floats again |
 | the run fails | stays alarmed until the next run or a click |
-| you click it, or drag it | waves, or swims to the nearest corner |
+| you click it, or drag it | waves and opens/closes the Folder Modal, or swims to the nearest corner |
 
 Point at it, tap it or go to it with the keyboard (Shift+Tab from the top of the page) to get its two buttons: pause and hide. A small tab at the edge brings it back. Each browser remembers the corner and both choices, and the Mascot starts paused where the system asks for reduced motion.
 

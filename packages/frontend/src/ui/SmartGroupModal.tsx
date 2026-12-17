@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
 import type { SmartGroup, SmartGroupRule, SmartGroupStatusFilter } from '@n8n-fm/shared';
+import { X } from './Icons.js';
 
 interface SmartGroupModalProps {
   editing?: SmartGroup;
@@ -50,8 +51,8 @@ export function SmartGroupModal({ editing, onClose, onSave, onDelete }: SmartGro
       <div class="fm-modal" data-testid="fm-smart-group-modal" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3 style={{ margin: 0 }}>{editing ? 'Edit Smart Group' : 'New Smart Group'}</h3>
-          <button type="button" class="fm-icon-btn" onClick={onClose}>
-            ✕
+          <button type="button" class="fm-icon-btn" aria-label="Close" onClick={onClose}>
+            <X size={15} />
           </button>
         </div>
 

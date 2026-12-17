@@ -4,15 +4,12 @@ import {
   detectHostVersion,
   FALLBACK_TOAST_ATTR,
   GracefulFallbackController,
-  HIDDEN_ATTR,
+  isAuthenticatedAppPath,
+  MASCOT_HOST_ATTR,
   PORTAL_HOST_ATTR,
-  resolveHostAnchors,
-  restoreNativeMainContent,
-  TREE_HOST_ATTR,
-  VIEW_HOST_ATTR,
 } from '../src/host/version-and-anchors.js';
 
-describe('Dual-#content anchor resolution & Graceful Fallback', () => {
+describe('Host version detection, route filtering & Graceful Fallback', () => {
   beforeEach(() => {
     document.head.innerHTML = '';
     document.body.innerHTML = '';
@@ -38,31 +35,12 @@ describe('Dual-#content anchor resolution & Graceful Fallback', () => {
     vi.restoreAllMocks();
   });
 
-  it('resolves the INNER #content element instead of the outer #content wrapper in n8n 2.50+/3.x DOM', () => {
+  it('parses host release metadata and distinguishes authenticated vs auth paths', () => {
     const sentryB64 = btoa(JSON.stringify({ release: 'n8n@3.5.6' }));
     const restB64 = btoa('rest');
     document.head.innerHTML = `
       <meta name="n8n:config:sentry" content="${sentryB64}">
       <meta name="n8n:config:rest-endpoint" content="${restB64}">
-    `;
-
-    document.body.innerHTML = `
-      <div id="n8n-app" class="app-grid">
-        <main id="content" data-role="outer-content">
-          <div class="outer-wrapper">
-            <div class="app-grid">
-              <aside id="sidebar">
-                <div id="side-menu">
-                  <a data-test-id="project-home-menu-item">Overview</a>
-                </div>
-              </aside>
-              <main id="content" data-role="inner-content">
-                <div class="native-workflows-list" ${HIDDEN_ATTR}="true">Native list</div>
-              </main>
-            </div>
-          </div>
-        </main>
-      </div>
     `;
 
     const version = detectHostVersion();
@@ -74,38 +52,31 @@ describe('Dual-#content anchor resolution & Graceful Fallback', () => {
       restEndpointPrefix: 'rest',
     });
 
-    const anchors = resolveHostAnchors();
-    expect(anchors).not.toBeNull();
-    expect(anchors!.mainContent.getAttribute('data-role')).toBe('inner-content');
-    expect(document.querySelector('#content')?.getAttribute('data-role')).toBe('outer-content');
-
-    restoreNativeMainContent(anchors!.mainContent);
-    expect(document.querySelector(`[${HIDDEN_ATTR}]`)).toBeNull();
+    expect(isAuthenticatedAppPath('/home/workflows')).toBe(true);
+    expect(isAuthenticatedAppPath('/workflow/abc123')).toBe(true);
+    expect(isAuthenticatedAppPath('/signin')).toBe(false);
+    expect(isAuthenticatedAppPath('/setup')).toBe(false);
   });
 
-  it('strips hidden markers, detaches plugin hosts, and shows once-per-version dismissible toast on fallback', () => {
+  it('detaches portal and mascot hosts and shows once-per-version dismissible toast on fallback', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const sentryB64 = btoa(JSON.stringify({ release: 'n8n@4.0.0' }));
     document.head.innerHTML = `<meta name="n8n:config:sentry" content="${sentryB64}">`;
     document.body.innerHTML = `
-      <div ${TREE_HOST_ATTR}="true"></div>
-      <div ${VIEW_HOST_ATTR}="true"></div>
       <div ${PORTAL_HOST_ATTR}="true"></div>
-      <div id="native" ${HIDDEN_ATTR}="true">Native UI</div>
+      <div ${MASCOT_HOST_ATTR}="true"></div>
     `;
 
     const version = detectHostVersion();
     const cleanupSpy = vi.fn();
     const ctrl1 = new GracefulFallbackController(version, '');
     ctrl1.registerCleanup(cleanupSpy);
-    ctrl1.trigger('missing #side-menu');
+    ctrl1.trigger('simulated-fallback');
 
     expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(cleanupSpy).toHaveBeenCalledTimes(1);
-    expect(document.querySelector(`[${HIDDEN_ATTR}]`)).toBeNull();
-    expect(document.querySelector(`[${TREE_HOST_ATTR}]`)).toBeNull();
-    expect(document.querySelector(`[${VIEW_HOST_ATTR}]`)).toBeNull();
     expect(document.querySelector(`[${PORTAL_HOST_ATTR}]`)).toBeNull();
+    expect(document.querySelector(`[${MASCOT_HOST_ATTR}]`)).toBeNull();
 
     const toastHost = document.querySelector(`[${FALLBACK_TOAST_ATTR}]`);
     expect(toastHost).not.toBeNull();
@@ -115,7 +86,7 @@ describe('Dual-#content anchor resolution & Graceful Fallback', () => {
 
     // Subsequent fallback on the same n8n version stays dismissed
     const ctrl2 = new GracefulFallbackController(version, '');
-    ctrl2.trigger('missing #side-menu');
+    ctrl2.trigger('simulated-fallback');
     expect(document.querySelector(`[${FALLBACK_TOAST_ATTR}]`)).toBeNull();
   });
 });

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createServer } from '../src/server.js';
 
-describe('embedded bundles', () => {
+describe('embedded bundle', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'n8n-fm-bundles-'));
   let close: () => Promise<void> = async () => {};
   afterEach(async () => {
@@ -12,33 +12,29 @@ describe('embedded bundles', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('serves plugin.js and mascot.js side by side, each revalidated by its own ETag', async () => {
+  it('serves plugin.js with 404 when unbuilt, then 200 and 304 ETag revalidation', async () => {
     const pluginBundlePath = path.join(dir, 'plugin.js');
-    const mascotBundlePath = path.join(dir, 'mascot.js');
-    fs.writeFileSync(pluginBundlePath, 'plugin()');
-    const { app, store } = await createServer({ sqlitePath: ':memory:', pluginBundlePath, mascotBundlePath });
+    const { app, store } = await createServer({ sqlitePath: ':memory:', pluginBundlePath });
     close = async () => {
       await app.close();
       await store.close();
     };
 
-    const unbuilt = await app.inject('/_folder-manager/mascot.js');
+    const unbuilt = await app.inject('/_folder-manager/plugin.js');
     expect([unbuilt.statusCode, unbuilt.json().error.code]).toEqual([404, 'BUNDLE_NOT_FOUND']);
 
-    fs.writeFileSync(mascotBundlePath, 'mascot()');
-    const [plugin, mascot] = await Promise.all(
-      ['plugin.js', 'mascot.js'].map((file) => app.inject(`/_folder-manager/${file}`)),
-    );
-    expect([plugin.body, mascot.body]).toEqual(['plugin()', 'mascot()']);
-    expect(mascot.headers).toMatchObject({
+    fs.writeFileSync(pluginBundlePath, 'plugin()');
+    const plugin = await app.inject('/_folder-manager/plugin.js');
+    expect(plugin.body).toBe('plugin()');
+    expect(plugin.headers).toMatchObject({
       'content-type': 'application/javascript; charset=utf-8',
       'cache-control': 'no-cache',
     });
-    expect(mascot.headers.etag).not.toBe(plugin.headers.etag);
+    expect(plugin.headers.etag).toBeTruthy();
 
     const again = await app.inject({
-      url: '/_folder-manager/mascot.js',
-      headers: { 'if-none-match': String(mascot.headers.etag) },
+      url: '/_folder-manager/plugin.js',
+      headers: { 'if-none-match': String(plugin.headers.etag) },
     });
     expect([again.statusCode, again.body]).toEqual([304, '']);
   });
