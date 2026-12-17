@@ -97,6 +97,7 @@ export interface FolderModalSnapshot {
   mascotFallback: boolean;
   prefs: ViewPreferences;
   modal: FolderModalModalState;
+  loadError: string | null; // why the last refresh failed; `error` is also about other actions, and silent on a 401
 
   // Derived view state
   foldersById: Map<string, ManagedFolder>;
@@ -186,6 +187,7 @@ interface RawState {
   mascotFallback: boolean;
   prefs: ViewPreferences;
   modal: FolderModalModalState;
+  loadError: string | null;
 }
 
 export interface FolderModalControllerOptions {
@@ -195,6 +197,7 @@ export interface FolderModalControllerOptions {
   navigateTo?: (path: string) => void;
   isAuthenticatedPath?: () => boolean;
   onModalOpenChange?: (open: boolean) => void;
+  onRefreshed?: (readFrom: number) => void; // readFrom: when the reading of the new data began
 }
 
 function computeSnapshot(raw: RawState): FolderModalSnapshot {
@@ -356,6 +359,7 @@ export class FolderModalController {
   private snapshot: FolderModalSnapshot;
   private listeners = new Set<(snapshot: FolderModalSnapshot) => void>();
   private loadingPromise: Promise<void> | null = null;
+  private loadAgain = false;
 
   constructor(private readonly opts: FolderModalControllerOptions) {
     this.raw = {
@@ -379,6 +383,7 @@ export class FolderModalController {
       mascotFallback: false,
       prefs: opts.prefsStorage.load(),
       modal: { kind: 'none' },
+      loadError: null,
     };
     this.snapshot = computeSnapshot(this.raw);
   }
@@ -395,8 +400,9 @@ export class FolderModalController {
   }
 
   private commit(patch: Partial<RawState>): void {
-    this.raw = { ...this.raw, ...patch };
-    this.snapshot = computeSnapshot(this.raw);
+    const raw = { ...this.raw, ...patch };
+    this.snapshot = computeSnapshot(raw); // throws on data it cannot use, which must not stay in this.raw
+    this.raw = raw;
     for (const listener of this.listeners) {
       listener(this.snapshot);
     }
@@ -542,47 +548,69 @@ export class FolderModalController {
     });
   }
 
+  /** A call during a refresh makes it run once more, because the running one may have read the older state. */
   async refreshData(): Promise<void> {
-    if (this.loadingPromise) return this.loadingPromise;
+    if (this.loadingPromise) {
+      this.loadAgain = true;
+      return this.loadingPromise;
+    }
 
     this.loadingPromise = (async () => {
-      this.commit({ loading: true, error: null });
       try {
-        const [boot, tags] = await Promise.all([
-          this.opts.folderService.bootstrap(),
-          this.opts.n8nHost.listTags(),
-        ]);
-        const workflows = await this.opts.n8nHost.listWorkflows(tags);
-        const dependenciesByWorkflow = await this.opts.n8nHost
-          .getWorkflowDependencies(workflows.map((w) => w.id))
-          .catch(() => ({}));
-        this.commit({
-          loading: false,
-          error: null,
-          folders: boot.folders,
-          assignments: boot.assignments,
-          pins: boot.pins,
-          smartGroups: boot.smartGroups,
-          tags,
-          workflows,
-          dependenciesByWorkflow,
-        });
-      } catch (err) {
-        const status = (err as { status?: number }).status;
-        if (status === 401) {
-          this.commit({ loading: false, error: null });
-        } else {
-          this.commit({
-            loading: false,
-            error: err instanceof Error ? err.message : 'Unable to reach Folder Service',
-          });
-        }
+        let loaded: boolean;
+        let readFrom: number;
+        do {
+          this.loadAgain = false;
+          readFrom = Date.now();
+          loaded = await this.loadOnce();
+        } while (this.loadAgain);
+        if (loaded) this.opts.onRefreshed?.(readFrom);
       } finally {
         this.loadingPromise = null;
       }
     })();
 
     return this.loadingPromise;
+  }
+
+  private async loadOnce(): Promise<boolean> {
+    this.commit({ loading: true, error: null });
+    try {
+      const [boot, tags] = await Promise.all([
+        this.opts.folderService.bootstrap(),
+        this.opts.n8nHost.listTags(),
+      ]);
+      const workflows = await this.opts.n8nHost.listWorkflows(tags);
+      const dependenciesByWorkflow = await this.opts.n8nHost
+        .getWorkflowDependencies(workflows.map((w) => w.id))
+        .catch(() => ({}));
+      this.commit({
+        loading: false,
+        error: null,
+        loadError: null,
+        folders: boot.folders,
+        assignments: boot.assignments,
+        pins: boot.pins,
+        smartGroups: boot.smartGroups,
+        tags,
+        workflows,
+        dependenciesByWorkflow,
+      });
+      return true;
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      if (status === 401) {
+        this.commit({
+          loading: false,
+          error: null,
+          loadError: 'n8n says that you are not signed in. Sign in again.',
+        });
+      } else {
+        const error = err instanceof Error ? err.message : 'Unable to reach Folder Service';
+        this.commit({ loading: false, error, loadError: error });
+      }
+      return false;
+    }
   }
 
   private async resolveTagIdsByName(tagNames: string[]): Promise<string[]> {

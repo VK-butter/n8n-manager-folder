@@ -1,0 +1,233 @@
+/* Neutral greys, one coral. Coral means: how busy, what runs, where you are. Folder dots are the only other hue.
+   Loaded into the page's own Shadow Root. Every selector starts with a ch- class. */
+.ch-root {
+  color-scheme: dark;
+  --bg: #17181c;
+  --raise: #202127;
+  --line: #2a2b32;
+  --line-2: #3d3f49;
+  --ink: #eceef2;
+  --ink-2: #a9acb6;
+  --accent: #ff6d5a;
+  --run: var(--accent);
+  --on-strong: #210b07;
+  --ascii-base-rgb: 226, 230, 242;
+  --ascii-accent-rgb: 255, 109, 90;
+  --f1: #60a5fa; --f2: #fbbf24; --f3: #a78bfa; --f4: #34d399; --f5: #f472b6; --f6: #22d3ee;
+
+  container-type: inline-size;
+  height: 100%;
+  overflow: auto;
+  padding-bottom: 42px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 14px/1.45 var(--font-family, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+.ch-root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --raise: #f3f4f6;
+  --line: #e6e7eb;
+  --line-2: #c3c6cf;
+  --ink: #1b1c21;
+  --ink-2: #5b5f6b;
+  --run: #d63a24; /* the accent is too pale for a small dot on white */
+  --ascii-base-rgb: 30, 34, 48;
+  --ascii-accent-rgb: 214, 58, 36;
+  --f1: #2f7de1; --f2: #d08a00; --f3: #7c5ce0; --f4: #0f9f6e; --f5: #d9468f; --f6: #0e94ab;
+}
+.ch-root, .ch-root *, .ch-root *::before, .ch-root *::after { box-sizing: border-box; }
+.ch-root :is(h1, h2, h3, p, ul) { margin: 0; padding: 0; list-style: none; }
+.ch-root :is(button, input, select) { font: inherit; color: inherit; }
+.ch-root button { cursor: pointer; }
+.ch-root small { font-size: 13px; color: var(--ink-2); }
+.ch-root strong { font-weight: 500; }
+.ch-root :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* Top bar */
+.ch-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 10px;
+  padding: 18px 40px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.ch-root h1 { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.ch-root h1:focus-visible { outline: none; } /* takes focus only so that a screen reader starts here */
+.ch-root h1 span { margin-left: 10px; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--ink-2); }
+.ch-filters { display: flex; gap: 10px; min-width: 0; margin-left: auto; }
+.ch-root :is(select, input) {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--bg);
+}
+.ch-root select { min-width: 0; max-width: 260px; }
+.ch-root input::placeholder { color: var(--ink-2); opacity: 1; }
+.ch-search { position: relative; display: flex; align-items: center; color: var(--ink-2); }
+.ch-search svg { position: absolute; left: 11px; pointer-events: none; }
+.ch-root .ch-search input { width: 220px; padding-left: 34px; color: var(--ink); }
+
+.ch-panel { max-width: 1400px; margin: 0 auto; padding: 0 40px; }
+.ch-bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 36px; margin: 24px 0 16px; color: var(--ink-2); }
+.ch-root .ch-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: none;
+  color: var(--ink);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ch-root .ch-btn:hover { background: var(--raise); }
+.ch-root .ch-close { width: 36px; height: 36px; padding: 0; }
+.ch-legend { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.ch-legend i { width: 16px; height: 12px; border-radius: 3px; }
+.ch-legend i:first-of-type { margin-left: 6px; }
+.ch-legend i:last-of-type { margin-right: 6px; }
+.ch-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+  margin-top: 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--raise);
+}
+
+/* Week grid: free hours are holes onto one ASCII field, busy hours sit on top of it */
+.ch-week { display: grid; grid-template: auto 1fr / 48px minmax(0, 1fr); }
+.ch-hours, .ch-row { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 3px; }
+.ch-hours { grid-column: 2; padding-bottom: 8px; text-align: center; }
+.ch-days { display: grid; grid-auto-rows: 38px; gap: 3px; align-items: center; }
+.ch-hours, .ch-days { font-size: 13px; color: var(--ink-2); }
+.ch-week .is-pointed { color: var(--ink); }
+.ch-hours .is-now, .ch-days .is-now { color: var(--ink); font-weight: 600; }
+.ch-field { position: relative; display: grid; grid-auto-rows: 38px; gap: 3px; }
+.ch-ascii { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+.ch-root .ch-cell {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-weight: 500;
+}
+.ch-root .ch-l0:hover { box-shadow: inset 0 0 0 1px var(--line-2); }
+.ch-root .ch-l1 { background: color-mix(in oklab, var(--accent) 17%, var(--bg)); }
+.ch-root .ch-l2 { background: color-mix(in oklab, var(--accent) 32%, var(--bg)); }
+.ch-root .ch-l3 { background: color-mix(in oklab, var(--accent) 49%, var(--bg)); }
+.ch-root .ch-l4 { background: color-mix(in oklab, var(--accent) 80%, var(--bg)); color: var(--on-strong); }
+.ch-root .ch-l5 { background: var(--accent); color: var(--on-strong); font-weight: 600; }
+.ch-cell:not(.ch-l0):hover { filter: brightness(1.12); }
+.ch-cell.is-now::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  border-radius: 0 0 4px 4px;
+  background: var(--ink);
+}
+.ch-root .ch-cell[aria-selected='true'] { z-index: 1; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
+.ch-root .ch-cell:focus-visible { outline-offset: 5px; } /* outside the ring of the selected hour, which it always is */
+
+/* The picked hour: one lane per workflow */
+.ch-detail { margin-top: 36px; }
+.ch-detail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; }
+.ch-root h2 { font-size: 16px; font-weight: 600; }
+.ch-root h2 span { margin-left: 10px; font-size: 14px; font-weight: 400; color: var(--ink-2); }
+.ch-detail-head p { color: var(--ink-2); }
+.ch-lanes { margin-top: 12px; }
+.ch-lane {
+  display: grid;
+  grid-template-columns: minmax(200px, 290px) minmax(0, 1fr) 34px 64px;
+  align-items: center;
+  gap: 0 20px;
+  min-height: 54px;
+  border-bottom: 1px solid var(--line);
+}
+.ch-scale { min-height: 28px; color: var(--ink-2); font-size: 13px; }
+.ch-name { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.ch-name > span { display: grid; min-width: 0; }
+.ch-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--folder, var(--ink-2)); }
+.ch-f1 { --folder: var(--f1); } .ch-f2 { --folder: var(--f2); } .ch-f3 { --folder: var(--f3); }
+.ch-f4 { --folder: var(--f4); } .ch-f5 { --folder: var(--f5); } .ch-f6 { --folder: var(--f6); }
+.ch-track {
+  position: relative;
+  align-self: stretch;
+  margin-right: 52px; /* room for the label of a run at :59 */
+  background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 25%);
+}
+.ch-scale .ch-track { background: none; }
+.ch-scale .ch-track > * { position: absolute; top: 4px; }
+.ch-scale b { color: var(--ink); font-weight: 500; transform: translateX(-50%); }
+.ch-run { position: absolute; top: 50%; display: flex; align-items: center; gap: 8px; transform: translate(-5px, -50%); background: var(--bg); font-weight: 500; }
+.ch-run:empty { background: none; } /* dots without labels sit close together */
+.ch-run::before { content: ''; width: 11px; height: 11px; border-radius: 50%; background: var(--run); }
+.ch-nowline { position: absolute; inset: 0 auto -1px; width: 1px; background: var(--ink-2); }
+.ch-root .is-off :is(strong, .ch-run, .ch-link) { color: var(--ink-2); font-weight: 400; }
+.ch-root .is-off .ch-run::before { background: none; box-shadow: inset 0 0 0 2px var(--ink-2); }
+.ch-root .ch-empty { padding: 22px 0; color: var(--ink-2); }
+.ch-root .ch-none { padding-top: 48px; }
+
+.ch-root .ch-switch { position: relative; flex: none; width: 34px; height: 20px; padding: 0; border: 0; border-radius: 10px; background: var(--ink-2); transition: background 0.15s; }
+.ch-switch span { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); transition: transform 0.15s; }
+.ch-root .ch-switch[aria-checked='true'] { background: var(--ink); }
+.ch-switch[aria-checked='true'] span { transform: translateX(14px); }
+.ch-root .ch-switch[aria-disabled='true'] { opacity: 0.5; cursor: progress; }
+
+/* Tabs under the picked hour, each with a quiet list */
+.ch-more { margin-top: 44px; }
+.ch-tabs { display: flex; flex-wrap: wrap; gap: 0 22px; border-bottom: 1px solid var(--line); }
+.ch-root .ch-tabs button {
+  margin-bottom: -1px;
+  padding: 8px 0 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--ink-2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ch-root .ch-tabs button:hover { color: var(--ink); }
+.ch-root .ch-tabs [aria-selected='true'] { color: var(--ink); border-color: var(--accent); }
+.ch-tabs small { margin-left: 3px; font-weight: 400; }
+.ch-root .ch-note { padding-top: 14px; color: var(--ink-2); }
+.ch-root h3 { margin-top: 22px; font-size: 14px; font-weight: 600; }
+.ch-root .ch-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 40px; margin-top: 8px; }
+.ch-list li { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 5px 0; }
+.ch-list small { margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+.ch-list small span { display: block; }
+.ch-root .ch-link { overflow: hidden; min-width: 35%; padding: 0; border: 0; background: none; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.ch-root .ch-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+@container (max-width: 980px) {
+  .ch-top, .ch-panel { padding-inline: 24px; }
+  .ch-root .ch-search input { width: 150px; }
+  .ch-lane { grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) 34px 64px; gap: 0 14px; }
+}
+@container (max-width: 780px) {
+  .ch-filters { order: 1; flex-basis: 100%; margin: 12px 0 0; }
+  .ch-close { margin-left: auto; }
+  .ch-week { grid-template-columns: 38px minmax(0, 1fr); }
+  .ch-hours, .ch-row, .ch-field, .ch-days { gap: 2px; }
+  .ch-hours span:nth-child(even), .ch-scale b { visibility: hidden; }
+  .ch-hours, .ch-root .ch-cell { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ch-root * { transition: none !important; }
+}

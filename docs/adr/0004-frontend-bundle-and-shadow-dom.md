@@ -1,6 +1,6 @@
 # ADR-0004: Preact Single-File IIFE Bundle & Open Shadow DOM Float Modal
 
-Status: accepted (supersedes [ADR-0005](./0005-mascot-as-a-second-bundle.md))
+Status: accepted (supersedes [ADR-0005](./0005-mascot-as-a-second-bundle.md), amended by [ADR-0006](./0006-command-hub-page-and-sidebar-entry.md))
 
 ## Context
 

@@ -9,6 +9,8 @@ export interface WorkflowSummary {
   active: boolean;
   isArchived: boolean;
   versionId?: string;
+  activeVersionId?: string | null;
+  timezone?: string; // undefined when missing or "DEFAULT"
   checksum?: string;
   updatedAt: string;
   createdAt?: string;

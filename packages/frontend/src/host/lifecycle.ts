@@ -2,6 +2,9 @@ import { h, render } from 'preact';
 import { mountActopusMascot, type ActopusLauncherHandle } from '@n8n-fm/mascot';
 import tokensCss from '../styles/tokens.css?inline';
 import { FolderModalController, type FolderModalSnapshot } from '../domain/folder-modal-controller.js';
+import type { WorkflowSummary } from '../domain/workflows.js';
+import { createCommandHub } from '../hub/command-hub.js';
+import { isFromCovered, watchHostTheme, wantsEscape } from '../hub/host-layout.js';
 import { PortalRoot } from '../ui/PortalRoot.js';
 import { FolderApiClient } from './folder-api-client.js';
 import { N8nRestClient } from './n8n-client.js';
@@ -68,51 +71,29 @@ export function startPlugin(): HostController {
   let portalShadow: ShadowRoot | null = null;
   let mascotHandle: ActopusLauncherHandle | null = null;
 
+  const n8nApi = new N8nRestClient(versionInfo.restEndpointPrefix);
   const controller = new FolderModalController({
     folderService: new FolderApiClient(),
-    n8nHost: new N8nRestClient(versionInfo.restEndpointPrefix),
+    n8nHost: n8nApi,
     prefsStorage: { load: loadPrefs, save: savePrefs },
     navigateTo,
     isAuthenticatedPath: () => isAuthenticatedAppPath(window.location.pathname),
-    onModalOpenChange: (open) => mascotHandle?.setModalOpen(open),
+    onModalOpenChange: (open) => {
+      if (open) commandHub.close();
+      mascotHandle?.setModalOpen(open || commandHub.isOpen());
+    },
+    onRefreshed: (readFrom) => commandHub.sharedChanged(readFrom),
   });
-
-  const syncTheme = (): void => {
-    if (!portalHost) return;
-    const bodyTheme = document.body?.getAttribute('data-theme');
-    const htmlTheme = document.documentElement?.getAttribute('data-theme');
-    const theme = bodyTheme || htmlTheme;
-    const isLight =
-      theme === 'light' ||
-      Boolean(document.body?.classList.contains('theme-light')) ||
-      (!theme &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-color-scheme: light)').matches);
-    portalHost.setAttribute('data-theme', isLight ? 'light' : 'dark');
-  };
 
   const ensurePortalMounted = (): void => {
     if (portalHost && document.contains(portalHost)) return;
     if (!document.body) return;
     portalHost = document.createElement('div');
     portalHost.setAttribute(PORTAL_HOST_ATTR, 'true');
-    syncTheme();
+    fallback.registerCleanup(watchHostTheme((theme) => portalHost?.setAttribute('data-theme', theme), () => {}));
     portalShadow = portalHost.attachShadow({ mode: 'open' });
     injectShadowStyles(portalShadow, tokensCss, nonce);
     document.body.appendChild(portalHost);
-
-    if (typeof MutationObserver !== 'undefined') {
-      const observer = new MutationObserver(() => syncTheme());
-      observer.observe(document.body, {
-        attributes: true,
-        attributeFilter: ['data-theme', 'class'],
-      });
-      observer.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['data-theme', 'class'],
-      });
-      fallback.registerCleanup(() => observer.disconnect());
-    }
   };
 
   const renderSnapshot = (snapshot: FolderModalSnapshot): void => {
@@ -142,6 +123,39 @@ export function startPlugin(): HostController {
     return false;
   };
 
+  const switchWorkflow = async (workflow: WorkflowSummary, on: boolean, versionId?: string) => {
+    if (on && versionId) {
+      await n8nApi.activateVersion(workflow.id, versionId, workflow.checksum).catch((err: Error & { status?: number }) => {
+        if (err.status !== 404 || err.message !== 'Version not found') throw err;
+        throw new Error(
+          "The version that was running is no longer in n8n's history. Open the workflow to publish it."
+        );
+      });
+    } else {
+      await n8nApi.togglePublish(workflow, on);
+    }
+  };
+
+  // Created before the key listener below, so that keys are kept from n8n before they are acted on
+  const commandHub = createCommandHub({
+    nonce,
+    n8nApi,
+    shared: () => {
+      const snapshot = controller.getSnapshot();
+      return { ...snapshot, error: snapshot.loadError };
+    },
+    refreshShared: async () => {
+      if (!fallback.isTriggered()) await controller.refreshData();
+    },
+    switchWorkflow,
+    openWorkflow: (id) => controller.openWorkflow(id),
+    onOpenChange: (open) => {
+      if (open && controller.getSnapshot().modalOpen) controller.closeHub();
+      mascotHandle?.setModalOpen(open);
+    },
+  });
+  fallback.registerCleanup(commandHub.destroy);
+
   const handleKeyDown = (e: KeyboardEvent) => {
     try {
       if (fallback.isTriggered()) return;
@@ -149,10 +163,25 @@ export function startPlugin(): HostController {
         e.preventDefault();
         return;
       }
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'f') {
-        if (isEditableTarget(e.target)) return;
+      if (e.key === 'Escape' && commandHub.isOpen() && !wantsEscape(e)) {
         e.preventDefault();
-        controller.toggleHub();
+        e.stopPropagation();
+        commandHub.close();
+        return;
+      }
+      // Nobody types in a field that the Command Hub covers
+      const isTyping = () => isEditableTarget(e.composedPath()[0] ?? null) && !(commandHub.isOpen() && isFromCovered(e));
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'f') {
+        if (isTyping()) return;
+        e.preventDefault();
+        if (!e.repeat) controller.toggleHub();
+      }
+      // e.code, because e.key is another letter on a Thai keyboard layout
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyH') {
+        if (isTyping() || !isAuthenticatedAppPath(window.location.pathname)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) commandHub.toggle();
       }
     } catch (err) {
       fallback.trigger(err instanceof Error ? err.message : 'Keyboard shortcut error');
@@ -204,6 +233,7 @@ export function startPlugin(): HostController {
           (metadata as { to?: { path?: string } } | undefined)?.to?.path ??
           window.location.pathname;
         mascotHandle?.setPath(nextPath, store);
+        commandHub.close();
         if (controller.getSnapshot().modalOpen) {
           controller.closeHub();
         }
@@ -215,9 +245,10 @@ export function startPlugin(): HostController {
 
   for (const op of ['afterUpdate', 'published', 'unpublished'] as const) {
     fallback.registerCleanup(
-      subscribeExternalHook('workflow', op, () => {
+      subscribeExternalHook('workflow', op, (_store, metadata) => {
         try {
-          if (controller.getSnapshot().modalOpen) {
+          if (op === 'published') commandHub.forget((metadata as { workflowId?: unknown } | null | undefined)?.workflowId);
+          if (controller.getSnapshot().modalOpen || commandHub.isOpen()) {
             void controller.refreshData();
           }
         } catch (err) {

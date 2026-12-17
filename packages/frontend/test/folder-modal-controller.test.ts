@@ -256,10 +256,10 @@ describe('FolderModalController', () => {
     await controller.refreshData();
     expect(controller.getSnapshot().visibleWorkflows.map((w) => w.id)).toEqual(['w1']);
 
-    // Concurrent refreshes share a single in-flight bootstrap call
+    // Concurrent refreshes share the one in flight, which then runs once more: it may have read the older state
     const beforeCalls = vi.mocked(folderService.bootstrap).mock.calls.length;
-    await Promise.all([controller.refreshData(), controller.refreshData()]);
-    expect(vi.mocked(folderService.bootstrap).mock.calls.length).toBe(beforeCalls + 1);
+    await Promise.all([controller.refreshData(), controller.refreshData(), controller.refreshData()]);
+    expect(vi.mocked(folderService.bootstrap).mock.calls.length).toBe(beforeCalls + 2);
 
     // 401 stays silent
     vi.mocked(folderService.bootstrap).mockRejectedValueOnce(
@@ -276,6 +276,23 @@ describe('FolderModalController', () => {
     expect(controller.getSnapshot().error).toBe('Folder Service down');
     controller.dismissError();
     expect(controller.getSnapshot().error).toBeNull();
+  });
+
+  it('recovers on the next refresh after data that it cannot use', async () => {
+    const { controller, n8nHost } = createHarness({
+      workflows: [
+        { id: 'w1', name: 'etl__orders', active: true, isArchived: false, updatedAt: '2026-12-17T01:00:00Z', tags: [] },
+      ],
+    });
+    vi.mocked(n8nHost.getWorkflowDependencies).mockResolvedValueOnce({
+      w1: { dependencies: [null] },
+    } as unknown as WorkflowDependenciesMap);
+    await controller.refreshData();
+    expect(controller.getSnapshot().loadError).not.toBeNull();
+
+    await controller.refreshData();
+    expect(controller.getSnapshot().loadError).toBeNull();
+    expect(controller.getSnapshot().workflows.map((w) => w.id)).toEqual(['w1']);
   });
 
   it('keeps delete-folder and edit-tags sub-modals open on error and closes on success', async () => {
@@ -408,6 +425,7 @@ describe('FolderModalController', () => {
     controller.openBulkOrganizer();
     vi.mocked(folderService.bulkAssign).mockRejectedValueOnce(new Error('Bulk failed'));
     expect(await controller.bulkMove(['w1', 'w2'], 'f-core')).toBe(false);
+    expect(controller.getSnapshot()).toMatchObject({ error: 'Bulk failed', loadError: null });
     expect(controller.getSnapshot().modal.kind).toBe('bulk-organizer');
     expect(await controller.bulkMove(['w1', 'w2'], 'f-core')).toBe(true);
     expect(controller.getSnapshot().modal.kind).toBe('none');
