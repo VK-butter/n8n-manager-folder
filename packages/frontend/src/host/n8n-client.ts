@@ -78,6 +78,7 @@ function triggersOf(nodes: unknown[]): TriggerNode[] {
 
 export class N8nRestClient {
   private readonly base: string;
+  private published = new Map<string, TriggerNode[]>(); // trigger nodes of the versions that ran at the last listTriggers
 
   constructor(restPrefix = 'rest') {
     this.base = `/${restPrefix.replace(/^\/+|\/+$/g, '')}`;
@@ -124,13 +125,25 @@ export class N8nRestClient {
     });
   }
 
-  /** Every row of GET /workflows, 100 per request. */
+  /**
+   * Every row of GET /workflows, each id once. A save between two pages can move a row to a page that was already read.
+   * When one is missing, the list is read a second time.
+   */
   private async listPages(select?: string[]): Promise<RawWorkflow[]> {
-    const all: RawWorkflow[] = [];
-    const take = 100;
-    let skip = 0;
+    const all = new Map<string, RawWorkflow>();
+    const count = await this.readPages(all, select);
+    if (all.size < count) await this.readPages(all, select);
+    return [...all.values()];
+  }
 
-    for (let page = 0; page < 50; page += 1) {
+  /** Adds the rows to `all`, 100 per request, and returns how many n8n says there are. */
+  private async readPages(all: Map<string, RawWorkflow>, select?: string[]): Promise<number> {
+    const take = 100;
+    const pages = 50;
+    let skip = 0;
+    let count = 0;
+
+    for (let page = 0; page < pages; page += 1) {
       const qs = new URLSearchParams({
         take: String(take),
         skip: String(skip),
@@ -148,13 +161,12 @@ export class N8nRestClient {
       if (!res.ok) throw new Error(`Failed to list workflows (${res.status})`);
       const json = (await res.json()) as { data?: RawWorkflow[]; count?: number };
       const rows = Array.isArray(json.data) ? json.data : [];
-      all.push(...rows);
-      if (rows.length < take || (typeof json.count === 'number' && all.length >= json.count)) {
-        break;
-      }
+      for (const row of rows) all.set(String(row.id), row);
       skip += take;
+      count = Math.min(json.count ?? 0, pages * take);
+      if (rows.length < take || (typeof json.count === 'number' && skip >= json.count)) break;
     }
-    return all;
+    return count;
   }
 
   async listWorkflows(tagsHint?: N8nTag[]): Promise<WorkflowSummary[]> {
@@ -181,28 +193,40 @@ export class N8nRestClient {
   async listTriggers(workflows: WorkflowSummary[]): Promise<WorkflowTriggers[]> {
     const targets = workflows.filter((w) => !w.isArchived);
     if (targets.length === 0) return [];
-    const rows = await this.listPages(['id', 'nodes']);
+    const rows = await this.listPages(['id', 'versionId', 'activeVersionId', 'nodes']);
     if (rows.length > 0 && !rows.some((r) => Array.isArray(r.nodes))) {
       throw new Error('This n8n does not return nodes in the workflow list');
     }
-    const draft = new Map(rows.map((r) => [String(r.id), r.nodes]));
-    const result: WorkflowTriggers[] = targets.map((w) => {
-      const nodes = draft.get(w.id);
-      return { workflowId: w.id, nodes: Array.isArray(nodes) ? triggersOf(nodes) : null };
+    const rowOf = new Map(rows.map((r) => [String(r.id), r]));
+    const used = new Map<string, TriggerNode[]>();
+    const stale: { slot: WorkflowTriggers; key: string }[] = [];
+    const result = targets.map((w) => {
+      const row = rowOf.get(w.id);
+      const slot: WorkflowTriggers = { workflowId: w.id, nodes: Array.isArray(row?.nodes) ? triggersOf(row.nodes) : null };
+      // The nodes are from this row, so its versions say whether they run. The earlier list can be from before an edit.
+      const { versionId, activeVersionId } = row?.activeVersionId === undefined ? w : row;
+      if (!activeVersionId || activeVersionId === versionId) return slot;
+      const key = `${w.id} ${activeVersionId}`;
+      const known = this.published.get(key);
+      if (known) used.set(key, (slot.nodes = known));
+      else stale.push({ slot, key });
+      return slot;
     });
 
-    const stale = targets.filter((w) => w.activeVersionId && w.activeVersionId !== w.versionId);
     const load = async () => {
-      for (let w = stale.shift(); w; w = stale.shift()) {
-        const slot = result.find((r) => r.workflowId === w.id)!;
+      for (let next = stale.shift(); next; next = stale.shift()) {
+        const { slot, key } = next;
         try {
-          slot.nodes = (await this.getPublished(w.id)).nodes;
+          const now = await this.getPublished(slot.workflowId);
+          slot.nodes = now.nodes;
+          if (now.nodes && key === `${slot.workflowId} ${now.activeVersionId}`) used.set(key, now.nodes);
         } catch {
           slot.nodes = null;
         }
       }
     };
     await Promise.all(Array.from({ length: 5 }, load));
+    this.published = used;
     return result;
   }
 
@@ -228,17 +252,11 @@ export class N8nRestClient {
     });
   }
 
+  /** As n8n names it. The browser may not know this name. */
   async getInstanceTimezone(): Promise<string> {
-    try {
-      const s = await this.request<{ timezone?: unknown }>('/settings');
-      if (typeof s?.timezone === 'string' && s.timezone) {
-        new Intl.DateTimeFormat('en-US', { timeZone: s.timezone }); // throws on a zone that cannot be used
-        return s.timezone;
-      }
-    } catch {
-      // fall through to the browser's zone
-    }
-    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const s = await this.request<{ timezone?: unknown }>('/settings');
+    if (typeof s?.timezone !== 'string' || !s.timezone) throw new Error('n8n did not say which time zone it uses.');
+    return s.timezone;
   }
 
   async createWorkflow(options: { name?: string; tagIds?: string[] }): Promise<WorkflowSummary> {

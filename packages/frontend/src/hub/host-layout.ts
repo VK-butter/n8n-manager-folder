@@ -34,18 +34,60 @@ const isShown = (el: Element): boolean => {
   return getComputedStyle(el).visibility !== 'hidden';
 };
 
-/** Our page is the topmost thing at the middle of this element. */
-const isBehindPage = (el: Element): boolean => {
-  const { left, top, width, height } = el.getBoundingClientRect();
-  return document.elementFromPoint(left + width / 2, top + height / 2)?.hasAttribute(HUB_HOST_ATTR) ?? false;
+/** The middle of the part of this element that is inside the window, or null when no part is. */
+const middleOf = (el: Element): [number, number] | null => {
+  const box = el.getBoundingClientRect();
+  const [left, right] = [Math.max(box.left, 0), Math.min(box.right, window.innerWidth)];
+  const [top, bottom] = [Math.max(box.top, 0), Math.min(box.bottom, window.innerHeight)];
+  return left < right && top < bottom ? [(left + right) / 2, (top + bottom) / 2] : null;
 };
+
+/** Our page is above this element at the middle of its part in the window, or no part of it is there. */
+const isBehindPage = (el: Element): boolean => {
+  const middle = middleOf(el);
+  if (!middle) return true;
+  const stack = document.elementsFromPoint(...middle); // all, because a dialog can lie over both
+  const page = stack.findIndex((n) => n.hasAttribute(HUB_HOST_ATTR));
+  return page !== -1 && !stack.slice(0, page).some((n) => el.contains(n) || n.contains(el));
+};
+
+/**
+ * An element of n8n's that the page covers. What is in the sidebar, or in a dialog or menu above the page, is not:
+ * it may be scrolled out of sight, or be a field without a size that n8n draws itself.
+ */
+function isCovered(el: Element): boolean {
+  if (el.closest(`#sidebar, [${HUB_HOST_ATTR}]`)) return false;
+  for (let layer = el.closest(LAYERS); layer; layer = layer.parentElement?.closest(LAYERS) ?? null) {
+    if (!isBehindPage(layer)) return false;
+  }
+  return isBehindPage(el);
+}
 
 /** A dialog, menu or popover of n8n's is open above the page. n8n keeps closed ones in the document. */
 const hasOpenLayer = (): boolean =>
   [...document.querySelectorAll(LAYERS)].some((el) => !el.closest('#sidebar') && isShown(el) && !isBehindPage(el));
 
+/** While the page is open: the event comes from something of n8n's that nobody can see. */
+export const isFromCovered = (e: Event): boolean => {
+  const source = sourceOf(e);
+  return source !== undefined && isCovered(source);
+};
+
+/**
+ * While the page is open, focus has moved to something that it covers, and has to go back.
+ * A dialog or menu takes focus before n8n has put it in its place, so one that is nowhere in the window keeps it.
+ */
+export function isFocusLost(e: FocusEvent): boolean {
+  const source = sourceOf(e);
+  // n8n's own focus trap may have moved it on already
+  if (!source || document.activeElement !== source || !isCovered(source)) return false;
+  const layer = source.closest(LAYERS);
+  return !layer || middleOf(layer) !== null;
+}
+
 /** While the page is open: Escape belongs to n8n's field, dialog, menu or popover, and not to the page. */
-export const wantsEscape = (e: Event): boolean => Boolean(sourceOf(e)?.closest(CONTROLS)) || hasOpenLayer();
+export const wantsEscape = (e: Event): boolean =>
+  (Boolean(sourceOf(e)?.closest(CONTROLS)) && !isFromCovered(e)) || hasOpenLayer();
 
 /** While the page is open, n8n hears only what happens in its own fields and dialogs, and the keys that move in its menus. */
 export function isForHost(e: Event): boolean {
@@ -53,8 +95,8 @@ export function isForHost(e: Event): boolean {
   if (e.target === document) return true;
   if ((e as KeyboardEvent).key === 'Escape' && hasOpenLayer()) return true;
   const source = sourceOf(e);
-  if (source?.closest(CONTROLS)) return true;
-  if (!source?.closest(MENUS)) return false;
+  if (!source?.closest(`${CONTROLS}, ${MENUS}`) || isCovered(source)) return false;
+  if (source.closest(CONTROLS)) return true;
   const { key, ctrlKey, metaKey, altKey } = e as KeyboardEvent;
   return MENU_KEYS.has(key) && !ctrlKey && !metaKey && !altKey; // Ctrl+Enter runs the workflow on the canvas
 }
@@ -96,7 +138,7 @@ export function mountSidebarEntry({ nonce, onClick, onHostNavigation, onCheck }:
   onClick(): void;
   onHostNavigation(): void;
   onCheck(): void; // once a second, after the entry was checked
-}): { setCurrent(open: boolean): void; destroy(): void } {
+}): { host: HTMLElement; setCurrent(open: boolean): void; focus(): boolean; destroy(): void } {
   const host = document.createElement('div');
   let timer: ReturnType<typeof setInterval> | undefined;
   let belowHome = false;
@@ -143,7 +185,16 @@ export function mountSidebarEntry({ nonce, onClick, onHostNavigation, onCheck }:
     setCurrent(false);
     place();
   }, destroy)();
-  return { setCurrent, destroy };
+  return {
+    host,
+    setCurrent,
+    /** False when there is no entry to go to. */
+    focus() {
+      host.shadowRoot?.querySelector('button')?.focus();
+      return document.activeElement === host;
+    },
+    destroy,
+  };
 }
 
 /**

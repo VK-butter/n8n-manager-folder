@@ -58,6 +58,8 @@ describe('N8nRestClient.listTriggers', () => {
     expect(calls).toHaveLength(2);
     expect(JSON.parse(new URL(calls[0].split(' ')[1], 'http://x').searchParams.get('select')!)).toEqual([
       'id',
+      'versionId',
+      'activeVersionId',
       'nodes',
     ]);
     expect(result).toHaveLength(150);
@@ -155,6 +157,54 @@ describe('N8nRestClient.listTriggers', () => {
     expect(w.nodes!.map((n) => n.id)).toEqual(['2', '3', '4', 'n9']);
   });
 
+  it('lets the row that the nodes come from say whether they are published', async () => {
+    const { calls } = stubFetch(
+      [
+        { id: 'a', versionId: 'v2', activeVersionId: 'v1', nodes: [schedule(10)] }, // edited after the earlier list
+        { id: 'b', versionId: 'v2', activeVersionId: 'v2', nodes: [schedule(11)] }, // published after it
+        { id: 'c', versionId: 'v2', activeVersionId: null, nodes: [schedule(12)] }, // switched off after it
+      ],
+      { a: { id: 'a', activeVersionId: 'v1', activeVersion: { nodes: [schedule(9)] } } },
+    );
+    const result = await new N8nRestClient().listTriggers([
+      summary('a', { active: true, versionId: 'v1', activeVersionId: 'v1' }),
+      summary('b', { active: true, versionId: 'v2', activeVersionId: 'v1' }),
+      summary('c', { active: true, versionId: 'v2', activeVersionId: 'v1' }),
+    ]);
+    expect(result.map(hourOf)).toEqual([9, 11, 12]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('reads a published version once, until another one runs', async () => {
+    const rows: Row[] = [
+      { id: 'a', versionId: 'v2', activeVersionId: 'v1', nodes: [schedule(10)] },
+      { id: 'b', versionId: 'v2', activeVersionId: 'v1', nodes: [schedule(10)] },
+    ];
+    const details: Record<string, Row | number> = {
+      a: { id: 'a', activeVersionId: 'v1', activeVersion: { nodes: [schedule(9)] } },
+      b: 500,
+    };
+    const { calls } = stubFetch(rows, details);
+    const client = new N8nRestClient();
+    const list = [summary('a'), summary('b')];
+    const read = async () => {
+      calls.length = 0;
+      const result = await client.listTriggers(list);
+      return [calls.filter((c) => /workflows\/./.test(c)).map((c) => c.at(-1)), result.map((w) => w.nodes && hourOf(w))];
+    };
+    expect(await read()).toEqual([['a', 'b'], [9, null]]);
+    expect(await read()).toEqual([['b'], [9, null]]); // a failure is not kept
+    details.b = { id: 'b', activeVersionId: 'v1', activeVersion: { nodes: [schedule(7)] } };
+    expect(await read()).toEqual([['b'], [9, 7]]);
+    expect(await read()).toEqual([[], [9, 7]]);
+    rows[0]!.activeVersionId = 'v3';
+    details.a = { id: 'a', activeVersionId: 'v3', activeVersion: { nodes: [schedule(8)] } };
+    expect(await read()).toEqual([['a'], [8, 7]]);
+    rows[0]!.activeVersionId = 'v1'; // v1 was no longer used
+    details.a = { id: 'a', activeVersionId: 'v1', activeVersion: { nodes: [schedule(9)] } };
+    expect(await read()).toEqual([['a'], [9, 7]]);
+  });
+
   it('loads published versions at most 5 at a time', async () => {
     const rows = Array.from({ length: 12 }, (_, i) => ({ id: `w${i}`, nodes: [] }));
     let running = 0;
@@ -192,6 +242,46 @@ describe('N8nRestClient.listWorkflows', () => {
   });
 });
 
+describe('a workflow list that changes between two pages', () => {
+  /** The rows move by one after the first page, `times` times, as a save does in a list sorted by date. */
+  const shifting = (times: number) => {
+    let order = Array.from({ length: 150 }, (_, i) => ({ id: `w${i}`, name: `w${i}`, nodes: [] }));
+    const skips: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const skip = Number(new URL(url, 'http://x').searchParams.get('skip'));
+        skips.push(skip);
+        const data = order.slice(skip, skip + 100);
+        if (skip === 0 && times-- > 0) order = [order.at(-1)!, ...order.slice(0, -1)];
+        return { ok: true, status: 200, json: async () => ({ count: 150, data }) } as Response;
+      }),
+    );
+    return skips;
+  };
+  const unique = (list: { id: string }[]) => new Set(list.map((w) => w.id)).size;
+
+  it('is read once more, and gives every workflow once', async () => {
+    const skips = shifting(1);
+    const list = await new N8nRestClient().listWorkflows();
+    expect([list.length, unique(list)]).toEqual([150, 150]);
+    expect(skips).toEqual([0, 100, 0, 100]);
+  });
+
+  it('is read at most twice', async () => {
+    const skips = shifting(Infinity);
+    const list = await new N8nRestClient().listWorkflows();
+    expect(list.length).toBe(unique(list));
+    expect(skips).toEqual([0, 100, 0, 100]);
+  });
+
+  it('is read once when nothing is missing', async () => {
+    const skips = shifting(0);
+    expect(await new N8nRestClient().listWorkflows()).toHaveLength(150);
+    expect(skips).toEqual([0, 100]);
+  });
+});
+
 describe('N8nRestClient.activateVersion', () => {
   it('activates exactly the version it was given, and fails when n8n answers 404', async () => {
     const { calls } = stubFetch([], { a: { ok: 1 } });
@@ -216,17 +306,15 @@ describe('N8nRestClient.getInstanceTimezone', () => {
     expect(await new N8nRestClient().getInstanceTimezone()).toBe('Europe/Berlin');
   });
 
-  it('falls back to the browser zone on failure or a missing value', async () => {
-    const browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    settings({ ok: false, status: 401, json: async () => ({}) });
-    expect(await new N8nRestClient().getInstanceTimezone()).toBe(browser);
+  it('rejects when n8n does not answer or names no zone', async () => {
+    settings({ ok: false, status: 502, json: async () => ({}) });
+    await expect(new N8nRestClient().getInstanceTimezone()).rejects.toThrow('502');
     settings({ ok: true, status: 200, json: async () => ({ data: {} }) });
-    expect(await new N8nRestClient().getInstanceTimezone()).toBe(browser);
+    await expect(new N8nRestClient().getInstanceTimezone()).rejects.toThrow('time zone');
   });
 
-  it('falls back to the browser zone on a value that Intl cannot use', async () => {
+  it('gives a zone as n8n names it, also one that this browser cannot use', async () => {
     settings({ ok: true, status: 200, json: async () => ({ data: { timezone: 'Mars/Olympus' } }) });
-    const browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    expect(await new N8nRestClient().getInstanceTimezone()).toBe(browser);
+    expect(await new N8nRestClient().getInstanceTimezone()).toBe('Mars/Olympus');
   });
 });

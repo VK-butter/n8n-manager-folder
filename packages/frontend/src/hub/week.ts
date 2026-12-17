@@ -18,7 +18,6 @@ export interface ListedJob {
 }
 export interface PlacedWeek {
   start: Date; // Monday 00:00 in the shown zone
-  timeZone: string; // the shown zone
   end: Date; // next Monday 00:00 in the shown zone
   hours: { t: number; day: number; hour: number }[]; // every real hour from start to end, with its clock weekday and hour
   saturated: Set<ScheduleRule>; // rules that run in every hour of this week
@@ -61,7 +60,7 @@ export function buildJobs(
 }
 
 const zoneOk = new Map<string, boolean>();
-function usableZone(zone: string): boolean {
+export function usableZone(zone: string): boolean {
   let ok = zoneOk.get(zone);
   if (ok === undefined) {
     try {
@@ -122,7 +121,6 @@ export function placeWeek(jobs: ScheduleJob[], now: Date, timeZone: string): Pla
   const week: PlacedWeek = {
     start,
     end,
-    timeZone,
     hours,
     saturated: new Set(),
     cells: Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => [] as ScheduleJob[])),

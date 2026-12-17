@@ -41,10 +41,10 @@ const plain = (v: unknown): unknown => {
   return v;
 };
 
-const pad = (n: number) => String(n).padStart(2, '0');
+export const pad = (n: number) => String(n).padStart(2, '0');
 const at = (h: number, min: number) => `${pad(h)}:${pad(min)}`;
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']; // cron numbering
-const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+export const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
 
 const weekly = (label: string, cron: string): ScheduleRule => ({ repeat: 'weekly', label, cron });
 const monthly = (label: string, cron: string): ScheduleRule => ({ repeat: 'monthly', label, cron });
@@ -52,19 +52,31 @@ const always = (label: string): ScheduleRule => ({ repeat: 'always', label });
 const other = (label: string): ScheduleRule => ({ repeat: 'other', label });
 const unreadable = (label: string): ScheduleRule => ({ repeat: 'unreadable', label });
 
+// The cron package of n8n reads a field with every value as *, which decides between "day and weekday" and "day or weekday".
+// croner does so only for the text *. It also ends a weekday step like 1/2 on Saturday, and cron on Sunday.
+const FULL: (RegExp | undefined)[] = [/^(1-31(\/1)?|1\/1)$/, /^(1-12(\/1)?|1\/1)$/, /^(0-6|[01]-7)(\/1)?$/]; // day, month, weekday
+function likeN8n(cron: string): string {
+  const fields = cron.split(/\s+/);
+  return fields
+    .map((text, i) => {
+      const fromDay = i - (fields.length - 3);
+      const field = fromDay === 2 ? text.replace(/(^|,)(\d)\//g, '$1$2-7/') : text;
+      return field === '?' || field === '*/1' || FULL[fromDay]?.test(field) ? '*' : field;
+    })
+    .join(' ');
+}
+
 // Classifies cron text of 5 or 6 fields; croner must accept it.
 function fromCron(raw: string, label?: string): ScheduleRule {
-  const cron = expand(raw);
+  const cron = likeN8n(expand(raw));
   const text = label ?? `Cron ${raw.trim()}`;
   try {
     parseCron(cron);
   } catch {
     return unreadable(`Cannot read cron text: ${raw.trim()}`);
   }
-  const f = cron.split(/\s+/).map((x) => (x === '?' || x === '*/1' ? '*' : x));
-  const [hour, dom, month, dow] = f.slice(-4);
+  const [hour, dom, month, dow] = cron.split(' ').slice(-4);
   if (hour === '*' && dom === '*' && month === '*' && dow === '*') return always(text);
-  // ponytail: on n8n 2.x, "0 9 */1 * 1-5" runs on weekdays only, croner says every day. Rewrite full-range fields to * if anybody writes cron like that
   return dom !== '*' || month !== '*' ? monthly(text, cron) : weekly(text, cron);
 }
 

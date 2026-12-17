@@ -9,7 +9,7 @@ import {
   type WorkflowSummary,
 } from '@n8n-fm/shared';
 import { createCommandHub } from '../hub/command-hub.js';
-import { watchHostTheme, wantsEscape } from '../hub/host-layout.js';
+import { isFromCovered, watchHostTheme, wantsEscape } from '../hub/host-layout.js';
 import tokensCss from '../styles/tokens.css?inline';
 import { PortalRoot } from '../ui/PortalRoot.js';
 import type { PluginState } from '../ui/state.js';
@@ -144,11 +144,13 @@ export function startPlugin(): HostController {
     loadingPromise = (async () => {
       try {
         let loaded: boolean;
+        let readFrom: number;
         do {
           loadAgain = false;
+          readFrom = Date.now();
           loaded = await loadOnce();
         } while (loadAgain && !fallback.isTriggered());
-        if (loaded) commandHub.sharedChanged();
+        if (loaded) commandHub.sharedChanged(readFrom);
       } finally {
         loadingPromise = null;
       }
@@ -533,17 +535,19 @@ export function startPlugin(): HostController {
           return;
         }
       }
+      // Nobody types in a field that the Command Hub covers
+      const isTyping = () => isEditableTarget(e.composedPath()[0] ?? null) && !(commandHub.isOpen() && isFromCovered(e));
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'f') {
-        if (isEditableTarget(e.composedPath()[0] ?? null)) return;
+        if (isTyping()) return;
         e.preventDefault();
-        setHubOpen(!state.modalOpen);
+        if (!e.repeat) setHubOpen(!state.modalOpen);
       }
       // e.code, because e.key is another letter on a Thai keyboard layout
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyH') {
-        if (isEditableTarget(e.composedPath()[0] ?? null) || !isAuthenticatedAppPath(window.location.pathname)) return;
+        if (isTyping() || !isAuthenticatedAppPath(window.location.pathname)) return;
         e.preventDefault();
         e.stopPropagation();
-        commandHub.toggle();
+        if (!e.repeat) commandHub.toggle();
       }
     } catch (err) {
       fallback.trigger(err instanceof Error ? err.message : 'Keyboard shortcut error');

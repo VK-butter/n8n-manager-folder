@@ -132,6 +132,18 @@ describe('SchedulesView: header', () => {
     click(one('button', 'Close Command Hub'));
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('says so when the browser does not know the zone of n8n', () => {
+    show({ jobs: [job('A', [thu9])], unknownZone: 'Europe/Kyiv' });
+    expect(text(one('heading', 'Command Hub'))).toBe(
+      'Command Hub Schedules, times in Asia/Bangkok. This browser does not know Europe/Kyiv.',
+    );
+  });
+
+  it('names no zone before the first load, when it is not known yet', () => {
+    show({ status: 'loading' });
+    expect(text(one('heading', 'Command Hub'))).toBe('Command Hub Schedules');
+  });
 });
 
 describe('SchedulesView: week and picked hour', () => {
@@ -219,6 +231,40 @@ describe('SchedulesView: week and picked hour', () => {
     expect(nameOf(one('img', 'Runs at'))).toBe('Runs at 12:00, 12:10, 12:20, 12:30, 12:40, 12:50');
   });
 
+  it.each([
+    [43, [':00', ':15', ':30']],
+    [45, [':00', ':15', ':30']],
+    [48, [':00', ':15', ':30']],
+    [1, [':15', ':30', ':45']],
+    [22, [':00', ':15', ':30', ':45']],
+    [38, [':00', ':15', ':30', ':45']],
+  ])('leaves out the label of a quarter that is close to now (minute %i)', (minute, labels) => {
+    show({ jobs: [job('A', [thu12])], now: () => new Date(+NOW + minute * 60_000) });
+    const scale = root.querySelector('.ch-scale')!;
+    expect([...scale.querySelectorAll('span span')].map(text)).toEqual(labels);
+    expect(text(scale.querySelector('b'))).toBe('now');
+    click(cell('Thursday 13:00'));
+    show({ jobs: [job('A', [at('x', '0 13 * * 4')])] });
+    expect(root.querySelectorAll('.ch-scale span span')).toHaveLength(4);
+  });
+
+  it('animates the ASCII behind the grid, but not when the system asks for reduced motion', () => {
+    const frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    const context = new Proxy({}, { get: () => () => {}, set: () => true });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
+    const reduce = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
+    const ofCanvas = () => frame.mock.calls.filter(([run]) => run.name === 'loop').length;
+    show({ jobs: [job('A', [thu12])] });
+    expect(ofCanvas()).toBe(1);
+    act(() => render(null, root));
+    frame.mockClear();
+    reduce.mockReturnValue({ matches: true } as MediaQueryList);
+    show();
+    expect(root.querySelector('canvas')).not.toBeNull();
+    expect(ofCanvas()).toBe(0);
+    vi.restoreAllMocks();
+  });
+
   it('opens a workflow from the picked hour and from a tab', () => {
     show({ jobs: [job('Hourly', [thu12]), job('Constant', [always])] });
     click(one('button', 'Open Hourly'));
@@ -274,6 +320,20 @@ describe('SchedulesView: tabs under the picked hour', () => {
     expect(panel).toContain('No upcoming run');
     expect(panel).toMatch(/Other repeats.*Pay.*Every 2 weeks, Fri at 17:00/);
     expect(one('heading', 'Other repeats')).toBeTruthy();
+  });
+
+  it('does not promise a run of a switched off workflow', () => {
+    show({
+      jobs: [
+        job('Rent', [monthly('Monthly, day 1 at 07:00', '0 7 1 * *')], { active: false }),
+        job('Never', [monthly('x', '0 0 30 2 *')], { active: false }),
+        job('Ping', [always], { active: false }),
+      ],
+    });
+    expect(text(one('tabpanel'))).toContain('When switched on, these run in every hour. Not counted in the grid.');
+    click(one('tab', 'Monthly'));
+    expect(text(one('tabpanel'))).toContain('Next run when switched on: Fri 1 Jan, 07:00');
+    expect(text(one('tabpanel'))).toContain('No upcoming run');
   });
 
   it('adds the year only when the next run is more than 11 months away', () => {
@@ -396,7 +456,7 @@ describe('SchedulesView: filters', () => {
     search('LOOSE');
     expect(pickedHour()).toBe('Thursday 09:00 1 workflow'); // moved to its next run
     search('nothing like this');
-    expect(page()).toContain('No schedule matches. Try another name or choose all folders.');
+    expect(text(one('status'))).toBe('No schedule matches. Try another name or choose all folders.');
     expect(byRole('grid')).toEqual([]);
   });
 
@@ -536,6 +596,20 @@ describe('SchedulesView: switching', () => {
 });
 
 describe('SchedulesView: status', () => {
+  it('has one status element that stays, so that a screen reader says its text', () => {
+    show({ status: 'loading' });
+    const status = one('status');
+    expect(text(status)).toBe('Loading schedules...');
+    show({ status: 'ready', jobs: [job('A', [thu12])] });
+    expect(text(status)).toBe('');
+    search('zzz');
+    expect(one('status')).toBe(status);
+    expect(text(status)).toContain('No schedule matches.');
+    search('');
+    expect(one('status')).toBe(status);
+    expect(text(status)).toBe('');
+  });
+
   it('explains an empty instance', () => {
     show();
     expect(page()).toContain(EMPTY);

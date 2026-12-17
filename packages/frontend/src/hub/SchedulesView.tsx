@@ -4,13 +4,15 @@ import type { ManagedFolder } from '@n8n-fm/shared';
 import { Search, X } from '../ui/Icons.js';
 import { buildFolderPathLabel } from '../ui/state.js';
 import { byName, HourDetail, Switch, type FolderLook } from './HourDetail.js';
+import { pad } from './schedule-rules.js';
 import { nextRun, placeWeek, zonedNow, type ListedJob, type ScheduleJob } from './week.js';
-import { DAYS, hasModifier, pad, WeekGrid, type Cell } from './WeekGrid.js';
+import { DAYS, hasModifier, WeekGrid, type Cell } from './WeekGrid.js';
 
 export interface SchedulesViewProps {
   jobs: ScheduleJob[];
   folders: ManagedFolder[];
-  timeZone: string;
+  timeZone: string; // the shown one
+  unknownZone?: string; // the zone of n8n, when the browser cannot use it and shows its own
   theme: 'dark' | 'light';
   status: 'loading' | 'ready' | 'error';
   error: string | null;
@@ -41,7 +43,7 @@ function nextHour(now: Cell, test: (cell: Cell) => boolean): Cell | null {
 }
 
 /** "Next run Fri 1 Jan, 07:00", with the year once the day and month alone could be misread. */
-function nextRunText(next: Date | null, now: Date, timeZone: string): string {
+function nextRunText(active: boolean, next: Date | null, now: Date, timeZone: string): string {
   if (!next) return 'No upcoming run';
   const format = new Intl.DateTimeFormat('en-US', {
     timeZone,
@@ -58,13 +60,14 @@ function nextRunText(next: Date | null, now: Date, timeZone: string): string {
   const limit = new Date(now);
   limit.setUTCMonth(limit.getUTCMonth() + 11);
   const year = p.year !== parts(now).year && next > limit ? ` ${p.year}` : '';
-  return `Next run ${p.weekday} ${p.day} ${p.month}${year}, ${p.hour}:${p.minute}`;
+  return `${active ? 'Next run' : 'Next run when switched on:'} ${p.weekday} ${p.day} ${p.month}${year}, ${p.hour}:${p.minute}`;
 }
 
-function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, search, folder }: {
+function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, search, folder, keep }: {
   now: () => Date;
   search: string;
   folder: string;
+  keep: (job: ScheduleJob) => boolean; // it matches the search and the folder
 } & Pick<SchedulesViewProps, 'jobs' | 'folders' | 'timeZone' | 'theme' | 'onToggle' | 'onOpen'>) {
   const [clock, setClock] = useState(now);
   const [picked, setPicked] = useState<Cell | null>(null); // by the user; null follows the current hour
@@ -95,13 +98,9 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
   }, [jobs, folderOf]);
 
   const shown = useMemo(() => {
-    const inFolder = (job: ScheduleJob) =>
-      folder === ALL || folder === (folderOf(job) === NO_FOLDER ? UNASSIGNED : folderValue(job.folderId!));
-    const keep = (job: ScheduleJob) => inFolder(job) && job.name.toLowerCase().includes(search);
     const list = (entries: ListedJob[]) => entries.filter((e) => keep(e.job)).sort((a, b) => byName(a.job, b.job));
     const cells = week.cells.map((day) => day.map((hour) => hour.filter(keep)));
     return {
-      none: !jobs.some(keep),
       cells,
       counts: cells.map((day) => day.map((hour) => hour.filter((job) => job.active).length)),
       always: list(week.always),
@@ -109,7 +108,7 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
       other: list(week.other),
       unreadable: list(week.unreadable),
     };
-  }, [week, folderOf, search, folder]);
+  }, [week, keep]);
   const { cells, counts } = shown;
 
   const own = picked ?? here;
@@ -132,7 +131,7 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
   if (jobs.length === 0) {
     return <p class="ch-empty ch-none">No schedules yet. Add a Schedule Trigger to a workflow and it shows here.</p>;
   }
-  if (shown.none) return <p class="ch-empty ch-none">No schedule matches. Try another name or choose all folders.</p>;
+  if (!jobs.some(keep)) return null; // the status line says so
 
   const toggle = async (job: ScheduleJob, place: Failure['place']) => {
     setFailures([]);
@@ -181,7 +180,7 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
           <small>
             {label}
             {job.timeZone !== timeZone && !label.endsWith(job.timeZone) && ` (${job.timeZone})`}
-            {withNext && <span>{nextRunText(next && cron && next <= clock ? nextRun(cron, job.timeZone, clock) : next, clock, timeZone)}</span>}
+            {withNext && <span>{nextRunText(job.active, next && cron && next <= clock ? nextRun(cron, job.timeZone, clock) : next, clock, timeZone)}</span>}
           </small>
           <Switch job={job} title={titleOf(job)} saving={saving.has(job.id)} onClick={() => toggle(job, 'tabs')} />
         </li>
@@ -243,7 +242,7 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
           {tab === 'always' &&
             (shown.always.length > 0 ? (
               <>
-                <p class="ch-note">Also run in this hour, not counted in the grid</p>
+                <p class="ch-note">When switched on, these run in every hour. Not counted in the grid.</p>
                 {list(shown.always)}
               </>
             ) : (
@@ -281,6 +280,18 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
   // A folder that was deleted while picked no longer filters.
   const folder = pickedFolder === UNASSIGNED || options.some((o) => o.value === pickedFolder) ? pickedFolder : ALL;
 
+  const search = query.trim().toLowerCase();
+  const keep = useMemo(() => {
+    const ids = new Set(folders.map((f) => f.id));
+    const valueOf = (id: string | null) => (id !== null && ids.has(id) ? folderValue(id) : UNASSIGNED);
+    return (job: ScheduleJob) => (folder === ALL || folder === valueOf(job.folderId)) && job.name.toLowerCase().includes(search);
+  }, [folders, folder, search]);
+  let message = '';
+  if (!loaded.current && status === 'loading') message = 'Loading schedules...';
+  if (loaded.current && props.jobs.length > 0 && !props.jobs.some(keep)) {
+    message = 'No schedule matches. Try another name or choose all folders.';
+  }
+
   const retry = () => {
     title.current?.focus(); // the button goes away, and focus must not fall to the n8n page behind
     props.onRetry();
@@ -290,7 +301,12 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
     <div class="ch-root" data-theme={props.theme}>
       <header class="ch-top">
         <h1 ref={title} tabIndex={-1}>
-          Command Hub <span>Schedules, times in {props.timeZone}</span>
+          Command Hub{' '}
+          <span>
+            Schedules
+            {loaded.current && `, times in ${props.timeZone}`}
+            {loaded.current && props.unknownZone && `. This browser does not know ${props.unknownZone}.`}
+          </span>
         </h1>
         <div class="ch-filters">
           <select aria-label="Folder" value={folder} onChange={(e) => setPickedFolder(e.currentTarget.value)}>
@@ -316,7 +332,8 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
             <button type="button" class="ch-btn" onClick={retry}>Try again</button>
           </div>
         )}
-        {!loaded.current && status === 'loading' && <p class="ch-empty ch-none" role="status">Loading schedules...</p>}
+        {/* Always there: a screen reader says only what changes in an element that it knows */}
+        <p class={message && 'ch-empty ch-none'} role="status">{message}</p>
         {loaded.current && (
           <Schedules
             jobs={props.jobs}
@@ -326,8 +343,9 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
             onToggle={props.onToggle}
             onOpen={props.onOpen}
             now={now}
-            search={query.trim().toLowerCase()}
+            search={search}
             folder={folder}
+            keep={keep}
           />
         )}
       </div>

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'preact/hooks';
 import { AsciiGlyphCanvas } from './AsciiGlyphCanvas.js';
+import { pad, plural } from './schedule-rules.js';
 
 export type Cell = { day: number; hour: number };
 
@@ -14,8 +15,6 @@ const STEPS: Record<string, [number, number] | undefined> = {
 
 /** Alt+Left is the browser's back, so arrows with a modifier are not ours. */
 export const hasModifier = (e: KeyboardEvent) => e.altKey || e.ctrlKey || e.metaKey;
-export const pad = (n: number) => String(n).padStart(2, '0');
-export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** 0 = free, 5 = as busy as the busiest hour on screen. A quiet week maps one workflow to one step. */
 const level = (count: number, max: number) => (count === 0 ? 0 : Math.ceil((count / Math.max(5, max)) * 5));

@@ -18,8 +18,9 @@ const HOST = `
     </div></aside>
     <main id="content"><div data-test-id="canvas-wrapper"><div id="node" tabindex="0"></div></div><input id="field"></main>
   </div></main></div>
+  <div id="toast"><button id="undo" type="button">Undo</button><input id="free"></div>
   <div class="el-overlay" style="display: none"><div class="el-drawer" role="dialog" style="display: flex"></div></div>
-  <div id="overlay" class="el-overlay" style="display: none"><div class="el-drawer" role="dialog" style="display: flex"><button id="in-dialog" type="button">OK</button></div></div>
+  <div id="overlay" class="el-overlay" style="display: none"><div class="el-drawer" role="dialog" style="display: flex"><button id="in-dialog" type="button">OK</button><input id="tiny" type="checkbox"></div></div>
   <div id="popup" style="display: none"><div role="menu"><div id="in-menu" role="menuitem" tabindex="-1">Sign out</div></div></div>`;
 
 type Nodes = unknown[];
@@ -51,6 +52,8 @@ const TEN = new Date('2026-12-17T10:05:00Z');
 
 let flows: Flow[];
 let calls: string[]; // 'POST /rest/workflows/a/activate {"versionId":"v1"}'
+let zone: unknown; // what n8n answers as its time zone
+let hasChecksum: boolean; // an older n8n sends none
 let before: (call: string) => Promise<void> | void; // runs before the server answers; may wait or throw a status
 
 async function server(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -66,16 +69,18 @@ async function server(input: RequestInfo | URL, init?: RequestInit): Promise<Res
       return json({ user: { id: 'u' }, folders: [], assignments: [], pins: [], smartGroups: [] });
     }
     if (path === '/rest/tags') return json({ data: [] });
-    if (path === '/rest/settings') return json({ data: { timezone: 'UTC' } });
+    if (path === '/rest/settings') return json({ data: { timezone: zone } });
     if (path === '/rest/workflows') {
       const data = flows.map(({ versions, ...f }) =>
-        url.searchParams.has('select') ? { id: f.id, nodes: versions[f.versionId] } : f,
+        url.searchParams.has('select')
+          ? { id: f.id, versionId: f.versionId, activeVersionId: f.activeVersionId, nodes: versions[f.versionId] }
+          : f,
       );
       return json({ data, count: data.length });
     }
     const flow = flows.find((f) => f.id === id);
     if (!flow) return json({ data: {} });
-    const checksum = `${flow.versionId}:${flow.activeVersionId}`; // only a single workflow comes with one
+    const checksum = hasChecksum ? `${flow.versionId}:${flow.activeVersionId}` : undefined; // only a single workflow comes with one
     const expected = init?.body && (JSON.parse(String(init.body)) as { expectedChecksum?: string }).expectedChecksum;
     if (expected && expected !== checksum) return json({ message: CONFLICT }, 409);
     if (action === 'activate') {
@@ -176,6 +181,37 @@ function storage(name: 'localStorage' | 'sessionStorage', extra: Partial<Storage
   };
   Object.defineProperty(window, name, { configurable: true, value });
 }
+const TOP_DOWN = ['#toast', '#overlay [role="dialog"]', '#popup [role="menu"]', PAGE, '#sidebar', '#n8n-app', 'body'];
+let topDown: string[];
+/**
+ * happy-dom has no layout. The sidebar is on the left, and a toast, dialog or menu is above everything. Our page covers the rest.
+ * A test moves an element by giving it a getBoundingClientRect of its own.
+ */
+function layout() {
+  topDown = TOP_DOWN;
+  const isHidden = (el: Element | null): boolean =>
+    el !== null && ((el as HTMLElement).style?.display === 'none' || isHidden(el.parentElement));
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (isHidden(this)) return new DOMRect();
+    if (this.matches(PAGE)) {
+      const [left, top] = [parseInt((this as HTMLElement).style.left), parseInt((this as HTMLElement).style.top)];
+      return new DOMRect(left, top, window.innerWidth - left, window.innerHeight - top);
+    }
+    if (this.closest('#sidebar')) return new DOMRect(0, 0, 200, window.innerHeight);
+    if (this.closest('#toast')) return new DOMRect(800, 10, 200, 40);
+    if (this.closest('#overlay, #popup')) return new DOMRect(400, 200, 300, 200);
+    return new DOMRect(200, 0, window.innerWidth - 200, window.innerHeight);
+  });
+  document.elementsFromPoint = (x, y) => {
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return [];
+    return topDown.flatMap((selector) => {
+      const el = document.querySelector(selector);
+      const box = el?.getBoundingClientRect();
+      return el && box && x >= box.left && x < box.right && y >= box.top && y < box.bottom ? [el] : [];
+    });
+  };
+}
+const show = (id: string, on = true) => void (document.getElementById(id)!.style.display = on ? '' : 'none');
 function start() {
   delete page_.n8nExternalHooks;
   plugin = startPlugin();
@@ -196,7 +232,10 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/home/workflows');
   storage('localStorage');
   storage('sessionStorage');
+  layout();
   flows = [edited()];
+  zone = 'UTC';
+  hasChecksum = true;
   calls = [];
   before = () => {};
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -333,8 +372,9 @@ describe('opening and closing', () => {
     await open();
     document.querySelector('#collapse svg')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     document.querySelector<HTMLElement>('.bottom')!.click();
+    press({ key: 'Escape' }, document.getElementById('free')!); // above the page
+    show('overlay');
     press({ key: 'Escape' }, document.getElementById('in-dialog')!);
-    press({ key: 'Escape' }, document.getElementById('field')!);
     expect(page()).not.toBeNull();
   });
 
@@ -354,13 +394,33 @@ describe('opening and closing', () => {
     expect(heard).toHaveLength(6);
   });
 
-  it('closes on Escape when the dialog is behind the page', async () => {
+  it.each<[string, DOMRect | null, boolean]>([
+    ['is behind the page', null, true],
+    ['is outside the window', new DOMRect(400, -900, 300, 200), true],
+    ['has no size', new DOMRect(400, 200, 0, 0), true],
+    ['has its centre outside the window', new DOMRect(400, 700, 300, 2000), false],
+  ])('looks at the visible part of a dialog: one that %s', async (_name, box, closes) => {
     await open();
-    document.getElementById('overlay')!.style.display = '';
-    const top = vi.spyOn(document, 'elementFromPoint').mockImplementation(() => page());
+    show('overlay');
+    if (box) for (const el of document.querySelectorAll('#overlay, #overlay *')) el.getBoundingClientRect = () => box;
+    else topDown = [PAGE, ...TOP_DOWN];
     press({ key: 'Escape' });
-    top.mockRestore();
+    expect(page() === null).toBe(closes);
+  });
+
+  it('ignores Alt+H and Alt+F that repeat because the keys are held down', async () => {
+    altH();
+    const heard = onDocument(['keydown']);
+    for (let i = 0; i < 3; i += 1) expect(altH({ repeat: true }).defaultPrevented).toBe(true);
+    expect(page()).not.toBeNull();
+    altH();
+    for (let i = 0; i < 2; i += 1) altH({ repeat: true });
     expect(page()).toBeNull();
+    expect(heard).toEqual([]);
+    altF();
+    press({ key: 'f', code: 'KeyF', altKey: true, repeat: true });
+    expect(folderModal()).not.toBeNull();
+    await settle();
   });
 
   it('finds its place once the sidebar appears', async () => {
@@ -530,6 +590,37 @@ describe('loading', () => {
   });
 });
 
+describe('the time zone of n8n', () => {
+  it('shows the error when it cannot be read, and not the zone of the browser', async () => {
+    before = refuse('/settings', 502);
+    await open();
+    expect(alerts()[0]).toContain('502');
+    expect(text()).not.toContain('times in');
+    before = () => {};
+    await click(tryAgain());
+    expect(text()).toContain('Schedules, times in UTC');
+    expect(row()).toBeDefined();
+  });
+
+  it('keeps the zone that is known when it cannot be read again', async () => {
+    zone = 'Asia/Tokyo';
+    await open();
+    altH();
+    before = refuse('/settings', 502);
+    await open();
+    expect(text()).toContain('Schedules, times in Asia/Tokyo');
+    expect(alerts()).toEqual([]);
+  });
+
+  it('says so when this browser does not know the zone', async () => {
+    zone = 'Europe/Nowhere';
+    await open();
+    const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(text()).toContain(`Schedules, times in ${own}. This browser does not know Europe/Nowhere.`);
+    expect(alerts()).toEqual([]);
+  });
+});
+
 describe('a refresh that is asked for during another', () => {
   it('runs once more for any number of calls, and shows the last answer', async () => {
     const first = gate();
@@ -616,12 +707,12 @@ describe('switching', () => {
     throw new Error(why);
   };
   it.each<[string, () => void]>([
-    ['blocked', () => Object.defineProperty(window, 'sessionStorage', { configurable: true, get: fail('blocked') })],
-    ['full', () => storage('sessionStorage', { setItem: fail('full') })],
+    ['blocked', () => Object.defineProperty(window, 'localStorage', { configurable: true, get: fail('blocked') })],
+    ['full', () => storage('localStorage', { setItem: fail('full') })],
     ...['{', 'null', '[1]', '"text"', '{"a":null}', '{"a":{"versionId":1,"nodes":[]}}', '{"a":{"versionId":"v2","nodes":5}}'].map(
-      (junk): [string, () => void] => [`holding ${junk}`, () => storage('sessionStorage', { getItem: () => junk })],
+      (junk): [string, () => void] => [`holding ${junk}`, () => storage('localStorage', { getItem: () => junk })],
     ),
-  ])('works from memory with a sessionStorage that is %s', async (_name, spoil) => {
+  ])('works from memory with a localStorage that is %s', async (_name, spoil) => {
     spoil();
     reload();
     await open();
@@ -658,18 +749,19 @@ describe('switching', () => {
     expect(posts().at(-1)).toContain('"v3"');
   });
 
-  it('keeps nothing when switching off fails, and says why', async () => {
+  it('says why switching off failed, and keeps the version in case n8n did it all the same', async () => {
     await open();
     before = refuse('deactivate', 403);
     await click(toggle());
     expect(alerts()[0]).toContain('Refused with 403');
     expect(checked()).toBe('true');
     before = () => {};
-    flows[0]!.activeVersionId = null; // later, elsewhere
+    flows[0]!.activeVersionId = null; // later
     reload();
-    vi.setSystemTime(TEN);
     await open();
-    expect(isOff()).toBe(true); // at the draft's 10:00
+    expect(isOff()).toBe(true); // at 09:00
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"v1"');
   });
 
   it('changes nothing when n8n no longer has the version', async () => {
@@ -812,7 +904,7 @@ describe('switching', () => {
     expect(checked()).toBe('true');
   });
 
-  it('forgets an earlier version when a refused switch-off shows that it runs', async () => {
+  it('keeps the version while a refused switch-off shows that the same one runs', async () => {
     await open();
     before = refuse('/bootstrap', 500);
     await click(toggle()); // done, but the page still shows it on
@@ -824,11 +916,187 @@ describe('switching', () => {
     flows[0]!.activeVersionId = null;
     before = () => {};
     altH();
+    await open();
+    expect(isOff()).toBe(true); // at 09:00
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"v1"');
+  });
+
+  it('keeps the version when a switch-off takes effect after its error and after the refresh', async () => {
+    await open();
+    before = refuse('deactivate', 504);
+    await click(toggle());
+    expect(checked()).toBe('true');
+    before = () => {};
+    flows[0]!.activeVersionId = null;
+    saved();
+    await settle();
+    expect(isOff()).toBe(true); // at 09:00, not at the draft's 10:00
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"versionId":"v1"');
+  });
+
+  it('keeps the version after the tab and the browser are closed', async () => {
+    await open();
+    await click(toggle());
+    altH();
+    storage('sessionStorage');
+    reload();
+    await open();
+    expect(isOff()).toBe(true); // at 09:00
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"versionId":"v1"');
+    expect(flows[0]!.activeVersionId).toBe('v1');
+  });
+
+  const KEY = 'n8n-fm:hub:switched-off:v1';
+  const stored = () => JSON.parse(window.localStorage.getItem(KEY) ?? '{}') as Record<string, { versionId: string }>;
+  const ids = () => Object.entries(stored()).map(([id, v]) => `${id} ${v.versionId}`);
+
+  it('switches on the version that another tab switched off', async () => {
+    await open();
+    await click(toggle());
+    const other = window.localStorage.getItem(KEY)!; // what that tab stored
+    window.localStorage.removeItem(KEY);
+    reload(); // this tab started before that
+    window.localStorage.setItem(KEY, other);
+    await open();
+    expect(isOff()).toBe(true); // at 09:00
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"versionId":"v1"');
+    expect(ids()).toEqual([]);
+  });
+
+  it('stores no trigger but the schedules, as the address of a webhook can be a secret', async () => {
+    const hook = { id: 'h', name: 'Hook', type: 'n8n-nodes-base.webhook', parameters: { path: 'secret-path' } };
+    flows[0]!.versions.v1 = [...at(9), hook];
+    await open();
+    await click(toggle());
+    expect(isOff()).toBe(true);
+    expect(ids()).toEqual(['a v1']);
+    expect(window.localStorage.getItem(KEY)).not.toContain('secret-path');
+  });
+
+  it('leaves the versions of another tab alone when it writes and removes its own', async () => {
+    flows = [edited('a', 'One'), edited('b', 'Two'), edited('c', 'Three')];
+    await open();
+    await click(toggle('One'));
+    const { a } = stored();
+    window.localStorage.setItem(KEY, JSON.stringify({ a, b: a }));
+    await click(toggle('Three'));
+    expect(ids()).toEqual(['a v1', 'b v1', 'c v1']);
+    window.localStorage.setItem(KEY, JSON.stringify({ b: a, c: stored().c })); // that tab switched One on
+    await click(toggle('Three'));
+    expect(ids()).toEqual(['b v1']);
+  });
+
+  it('forgets the version after switching it on, so that a later draft is published as it is', async () => {
+    await open();
+    await click(toggle());
+    expect(ids()).toEqual(['a v1']);
+    await click(toggle());
+    expect(ids()).toEqual([]);
+    flows[0]!.activeVersionId = null; // elsewhere
+    flows[0]!.versionId = 'v3';
+    flows[0]!.versions.v3 = at(10);
     vi.setSystemTime(TEN);
+    altH();
     await open();
     expect(isOff()).toBe(true); // at the draft's 10:00
     await click(toggle());
-    expect(posts().at(-1)).toContain('"v2"');
+    expect(posts().at(-1)).toContain('"versionId":"v3"');
+  });
+
+  it('keeps the version when the answer to switching it on is lost', async () => {
+    await open();
+    await click(toggle());
+    before = (call) => {
+      if (!call.includes('/activate')) return;
+      flows[0]!.activeVersionId = 'v1';
+      throw new TypeError('Failed to fetch');
+    };
+    await click(toggle());
+    expect(checked()).toBe('true');
+    expect(ids()).toEqual(['a v1']);
+  });
+
+  it('keeps a version that another tab stored after this older list was asked for', async () => {
+    const { closed, release } = gate();
+    let held = false;
+    before = (call) => {
+      if (call !== 'GET /rest/workflows' || held) return undefined;
+      held = true;
+      return closed;
+    };
+    await open(); // its list still says that v1 runs
+    vi.setSystemTime(new Date(+NINE + 60_000));
+    flows[0]!.versions.v3 = at(9);
+    flows[0]!.versionId = 'v4'; // v3 was published, and switched off in the other tab
+    flows[0]!.versions.v4 = at(9);
+    flows[0]!.activeVersionId = null;
+    window.localStorage.setItem(KEY, JSON.stringify({ a: { versionId: 'v3', nodes: at(9), at: Date.now() } }));
+    release();
+    await settle();
+    expect(ids()).toEqual(['a v3']);
+    await click(toggle()); // the list is old, so this only refreshes
+    await click(toggle());
+    expect(posts()).toEqual(['POST /rest/workflows/a/activate {"versionId":"v3","expectedChecksum":"v4:null"}']);
+  });
+
+  it('keeps the version that another tab stored again before the answer to switching it on', async () => {
+    await open();
+    await click(toggle());
+    before = (call) => {
+      if (!call.includes('/activate')) return;
+      const { a } = stored();
+      window.localStorage.setItem(KEY, JSON.stringify({ a: { ...a, at: Date.now() + 1000 } }));
+    };
+    await click(toggle());
+    expect(posts()).toHaveLength(2);
+    expect(ids()).toEqual(['a v1']);
+  });
+
+  it('never publishes the draft when somebody publishes during a switch-off and n8n sends no checksum', async () => {
+    hasChecksum = false;
+    await open();
+    const { closed, release } = gate();
+    before = (call) => (call.includes('deactivate') ? closed : undefined);
+    await click(toggle());
+    flows[0]!.versions.v3 = at(9);
+    flows[0]!.activeVersionId = 'v3';
+    saved();
+    await settle(); // this refresh sees v3 running
+    release();
+    await settle();
+    expect(flows[0]!.activeVersionId).toBeNull();
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"versionId":"v1"');
+  });
+
+  it('asks again when another tab changes what is remembered during the switch', async () => {
+    await open();
+    await click(toggle());
+    before = (call) => {
+      if (call === 'GET /rest/workflows/a') window.localStorage.removeItem(KEY);
+    };
+    await click(toggle());
+    expect(posts()).toHaveLength(1); // the switch-off; the draft is not published
+    expect(alerts()[0]).toContain(CHANGED);
+  });
+
+  it('says that the list is old when a switch and the refresh after it both fail', async () => {
+    await open();
+    before = (call) => {
+      refuse('deactivate', 403)(call);
+      refuse('/bootstrap', 500)(call);
+    };
+    await click(toggle());
+    expect(alerts()).toHaveLength(2);
+    expect(alerts()[0]).toContain('500');
+    expect(alerts()[1]).toContain('Refused with 403');
+    before = () => {};
+    await click(tryAgain());
+    expect(alerts().join()).not.toContain('500');
   });
 
   /** n8n switches it off, but the answer is an error. */
@@ -1040,10 +1308,12 @@ describe('keys', () => {
     expect(heard).toEqual([]);
     expect(events.some((e) => e.defaultPrevented)).toBe(false);
     // Focus can also be behind the page, or on a part of n8n that is neither a field nor a dialog
-    for (const id of ['node', 'collapse', 'home', 'in-menu']) {
+    show('popup');
+    for (const id of ['node', 'field', 'collapse', 'home', 'in-menu']) {
       const events = all(document.getElementById(id)!);
       expect(events.some((e) => e.defaultPrevented), id).toBe(false);
     }
+    show('popup', false);
     // ArrowDown is for menus, and all() presses it on the two menu items
     expect(heard).toEqual(['keydown in capture ArrowDown', 'keydown ArrowDown', 'keydown in capture ArrowDown', 'keydown ArrowDown']);
     heard.length = 0;
@@ -1082,6 +1352,7 @@ describe('keys', () => {
 
   it('lets only the keys of a menu through to a menu', async () => {
     await open();
+    show('popup');
     const heard = onDocument(['keydown', 'keyup']);
     const item = document.getElementById('in-menu')!;
     const through = ['Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab'];
@@ -1104,8 +1375,213 @@ describe('keys', () => {
     const heard = onDocument(TYPES);
     all(document.getElementById('in-dialog')!);
     expect(heard).toHaveLength(16);
-    all(document.getElementById('field')!);
+    all(document.getElementById('free')!);
     expect(heard).toHaveLength(32);
+  });
+
+  it('keeps Enter and Space on the sidebar entry from n8n, with the page open or closed', async () => {
+    const heard = onDocument(['keydown', 'keyup']);
+    for (const isOpen of [false, true]) {
+      if (isOpen) await open();
+      for (const key of ['Enter', ' ']) {
+        for (const type of ['keydown', 'keyup']) expect(press({ key }, entry(), type).defaultPrevented).toBe(false);
+      }
+      expect(heard).toEqual([]);
+    }
+    altH();
+    press({ key: 'd' }, entry());
+    expect(heard).toEqual(['keydown in capture d', 'keydown d']);
+  });
+
+  it('gives n8n the release of a key that it saw go down before the page opened', async () => {
+    const heard = onDocument(['keydown', 'keyup']);
+    const control = { key: 'Control', code: 'ControlLeft' };
+    const space = { key: ' ', code: 'Space' };
+    press(control);
+    press(space);
+    await click(entry());
+    heard.length = 0;
+    press(control, root().querySelector('h1')!, 'keyup');
+    press(space, entry(), 'keyup');
+    expect(heard).toEqual(['keyup in capture Control', 'keyup Control', 'keyup in capture  ', 'keyup  ']);
+    heard.length = 0;
+    for (const type of ['keydown', 'keyup']) press(control, document.body, type);
+    expect(heard).toEqual([]);
+  });
+});
+
+describe('keyboard focus', () => {
+  const el = (id: string) => document.getElementById(id)!;
+  const inPage = () => (document.activeElement === page() ? root().activeElement : null);
+  const search = () => root().querySelector<HTMLElement>('input')!;
+  /** What the browser does with Tab: the key goes down, focus moves, the key comes up. */
+  const tab = (to: HTMLElement, shiftKey = false) => {
+    const from = page()?.shadowRoot!.activeElement ?? document.activeElement!;
+    press({ key: 'Tab', code: 'Tab', shiftKey }, from);
+    to.focus();
+    press({ key: 'Tab', code: 'Tab', shiftKey }, document.activeElement!, 'keyup');
+  };
+
+  it('goes from the page back to the sidebar entry, and not to something behind the page', async () => {
+    await open();
+    tab(el('field'), true);
+    expect(document.activeElement).toBe(document.querySelector(ENTRY));
+    expect(document.querySelector(ENTRY)!.shadowRoot!.activeElement).toBe(entry());
+  });
+
+  it('stays in the page when there is no sidebar entry to go back to', async () => {
+    el('sidebar').remove();
+    await open();
+    search().focus();
+    tab(el('node'), true);
+    expect(inPage()!.tagName).toBe('H1');
+  });
+
+  it('goes from the sidebar to the heading of the page', async () => {
+    await open();
+    search().focus();
+    el('home').focus();
+    tab(el('node'));
+    expect(inPage()!.tagName).toBe('H1');
+  });
+
+  it.each([false, true])('returns to where it was when n8n moves it by script (a dialog is open: %s)', async (isOpen) => {
+    await open();
+    show('overlay', isOpen); // above both the page and the field
+    search().focus();
+    press({ key: 'x' }, search());
+    el('field').focus();
+    expect(inPage()).toBe(search());
+    (document.activeElement as HTMLElement).blur();
+    el('node').focus();
+    expect(inPage()).toBe(search());
+  });
+
+  it('goes to the heading when the place where it was is gone', async () => {
+    await open();
+    toggle().focus();
+    flows = [];
+    saved();
+    await settle();
+    el('node').focus();
+    expect(inPage()!.tagName).toBe('H1');
+  });
+
+  it("stays in n8n's sidebar, toasts, open dialogs and menus", async () => {
+    await open();
+    el('home').getBoundingClientRect = () => new DOMRect(0, 2000, 200, 30); // scrolled out of sight
+    el('tiny').getBoundingClientRect = () => new DOMRect(); // a checkbox that n8n draws itself
+    show('overlay');
+    for (const id of ['collapse', 'home', 'undo', 'free', 'in-dialog', 'tiny']) {
+      for (const move of [() => el(id).focus(), () => tab(el(id)), () => tab(el(id), true)]) {
+        search().focus();
+        move();
+        expect(document.activeElement, id).toBe(el(id));
+      }
+    }
+    show('overlay', false);
+    show('popup');
+    el('in-menu').focus();
+    expect(document.activeElement).toBe(el('in-menu'));
+  });
+
+  it('leaves focus in a menu that n8n has not put in its place yet', async () => {
+    await open();
+    show('popup');
+    for (const e of document.querySelectorAll('#popup *')) e.getBoundingClientRect = () => new DOMRect(0, -400, 300, 200);
+    el('in-menu').focus();
+    expect(document.activeElement).toBe(el('in-menu'));
+  });
+
+  it.each([
+    ['an open dialog', 'in-dialog'],
+    ['something behind the page', 'node'],
+  ])('does not fight with a focus trap of n8n in %s', async (_name, id) => {
+    await open();
+    if (id === 'in-dialog') show('overlay');
+    let pulls = 0;
+    const trap = (e: Event) => {
+      if (e.target === el(id)) return;
+      pulls += 1;
+      el(id).focus();
+    };
+    document.addEventListener('focusin', trap);
+    stray.push(['focusin', trap, false]);
+    el(id).focus();
+    el('field').focus();
+    expect(document.activeElement).toBe(el(id));
+    expect(pulls).toBeLessThan(5);
+  });
+
+  it('gives n8n no key from a field behind the page, and Escape and Alt+H still work there', async () => {
+    const heard = onDocument(['keydown', 'keyup']);
+    for (const close of [() => press({ key: 'Escape' }, el('field')), () => altH({}, el('field'))]) {
+      await open();
+      press({ key: 'x' }, el('field'));
+      press({ key: 'x' }, el('field'), 'keyup');
+      close();
+      expect(page()).toBeNull();
+    }
+    expect(heard).toEqual([]);
+  });
+
+  it('is left alone while the page is closed', async () => {
+    await open();
+    altH();
+    tab(el('node'));
+    expect(document.activeElement).toBe(el('node'));
+  });
+});
+
+describe('what surrounds the page', () => {
+  it('follows the theme of n8n, in the page and in the Folder Modal', async () => {
+    // The one of happy-dom stops when its callback is garbage collected, so it would fail now and then
+    const watched: { observer: object; node: Node; filter?: string[]; run: () => void }[] = [];
+    vi.stubGlobal('MutationObserver', class {
+      constructor(private readonly run: () => void) {}
+      observe = (node: Node, options: MutationObserverInit) =>
+        void watched.push({ observer: this, node, filter: options.attributeFilter, run: this.run });
+      disconnect = () => void watched.splice(0, watched.length, ...watched.filter((w) => w.observer !== this));
+    });
+    reload();
+    const setTheme = async (theme: string) => {
+      document.body.setAttribute('data-theme', theme);
+      for (const w of [...watched]) if (w.node === document.body && w.filter?.includes('data-theme')) w.run();
+      await settle();
+    };
+    const themes = () => [
+      document.querySelector('[data-n8n-folder-portal-host]')!.getAttribute('data-theme'),
+      page()?.shadowRoot!.querySelector('.ch-root')!.getAttribute('data-theme'),
+    ];
+    await setTheme('dark');
+    expect(themes()).toEqual(['dark', undefined]);
+    await setTheme('light');
+    expect(themes()).toEqual(['light', undefined]);
+    await open();
+    expect(themes()).toEqual(['light', 'light']);
+    await setTheme('dark');
+    expect(themes()).toEqual(['dark', 'dark']);
+    await setTheme('light');
+    expect(themes()).toEqual(['light', 'light']);
+    document.body.removeAttribute('data-theme');
+    altH();
+    plugin.destroy();
+    expect(watched).toEqual([]);
+  });
+
+  it('follows the sidebar when the window changes its size', async () => {
+    await open();
+    document.getElementById('sidebar')!.getBoundingClientRect = () => new DOMRect(0, 0, 64, 700);
+    window.dispatchEvent(new Event('resize'));
+    expect(page()!.style.left).toBe('64px');
+  });
+
+  it('hides the Mascot while it is open', async () => {
+    const mascot = () => document.querySelector<HTMLElement>('[data-n8n-mascot-host]')!;
+    altH();
+    expect(mascot().hasAttribute('data-away')).toBe(true);
+    altH();
+    expect(mascot().hasAttribute('data-away')).toBe(false);
   });
 });
 

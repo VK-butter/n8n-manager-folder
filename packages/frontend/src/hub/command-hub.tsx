@@ -3,10 +3,11 @@ import type { WorkflowSummary } from '@n8n-fm/shared';
 import type { N8nRestClient, TriggerNode } from '../host/n8n-client.js';
 import { HUB_HOST_ATTR, injectShadowStyles } from '../host/version-and-anchors.js';
 import type { PluginState } from '../ui/state.js';
-import { contained, isForHost, mountSidebarEntry, warn, watchHostTheme, watchPageArea } from './host-layout.js';
+import { contained, isFocusLost, isForHost, mountSidebarEntry, warn, watchHostTheme, watchPageArea } from './host-layout.js';
 import hubCss from './hub.css?inline';
+import { readScheduleRules } from './schedule-rules.js';
 import { SchedulesView, type SchedulesViewProps } from './SchedulesView.js';
-import { buildJobs } from './week.js';
+import { buildJobs, usableZone } from './week.js';
 
 export interface CommandHubDeps {
   nonce: string;
@@ -19,31 +20,51 @@ export interface CommandHubDeps {
 }
 
 type Nodes = TriggerNode[] | null;
-type Version = { versionId: string; nodes: Nodes };
+type Version = { versionId: string; nodes: Nodes; at: number }; // at: when it was remembered
 
 /**
  * The versions that ran until they were switched off here. n8n itself would publish the newest draft.
- * sessionStorage carries them over a page reload; without it they live in memory.
+ * They are in localStorage, for all tabs and after the browser is closed. Other tabs change them too, so every use reads
+ * them again. What the browser does not store stays in the memory of this tab.
  */
 const STORE_KEY = 'n8n-fm:hub:switched-off:v1';
 
-function loadVersions(): Map<string, Version> {
-  try {
-    const saved = Object.entries(JSON.parse(window.sessionStorage.getItem(STORE_KEY) ?? '{}') as Record<string, Version | null>);
-    return new Map(
-      saved.filter((e): e is [string, Version] => typeof e[1]?.versionId === 'string' && (e[1].nodes === null || Array.isArray(e[1].nodes))),
-    );
-  } catch {
-    return new Map();
-  }
-}
+const isVersion = (v: Version | null): v is Version =>
+  typeof v?.versionId === 'string' && (v.nodes === null || Array.isArray(v.nodes));
 
-function saveVersions(versions: Map<string, Version>): void {
-  try {
-    window.sessionStorage.setItem(STORE_KEY, JSON.stringify(Object.fromEntries(versions)));
-  } catch {
-    // Blocked or full: memory still has them
-  }
+function createVersions() {
+  const unsaved = new Map<string, Version | null>(); // null: removed
+  const read = (): Map<string, Version> => {
+    const found = new Map<string, Version>();
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(STORE_KEY) ?? '{}') as Record<string, Version | null>;
+      for (const [id, version] of Object.entries(saved)) if (isVersion(version)) found.set(id, version);
+    } catch {
+      // Blocked or broken
+    }
+    for (const [id, version] of unsaved) {
+      if (version) found.set(id, version);
+      else found.delete(id);
+    }
+    return found;
+  };
+  const write = (id: string, version: Version | null) => {
+    unsaved.set(id, version);
+    const text = JSON.stringify(Object.fromEntries(read()));
+    try {
+      window.localStorage.setItem(STORE_KEY, text);
+      if (window.localStorage.getItem(STORE_KEY) === text) unsaved.clear();
+    } catch {
+      // Blocked or full
+    }
+  };
+  return {
+    read,
+    set: write,
+    remove(id: string) {
+      if (read().has(id)) write(id, null);
+    },
+  };
 }
 
 class PageBoundary extends Component<{ onError(err: unknown): void; children: ComponentChildren }, { failed: boolean }> {
@@ -57,13 +78,15 @@ class PageBoundary extends Component<{ onError(err: unknown): void; children: Co
 }
 
 const KEY_EVENTS = ['keydown', 'keyup', 'copy', 'cut', 'paste'];
+const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const codeOf = (e: Event) => (e as KeyboardEvent).code || (e as KeyboardEvent).key;
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function createCommandHub(deps: CommandHubDeps): {
   toggle(): void;
   close(): void;
   isOpen(): boolean;
-  sharedChanged(): void;
+  sharedChanged(readFrom: number): void; // readFrom: when the reading of the new workflow list began
   forget(workflowId: unknown): void; // it was published outside the hub
   destroy(): void;
 } {
@@ -71,18 +94,19 @@ export function createCommandHub(deps: CommandHubDeps): {
     host: HTMLElement;
     shadow: ShadowRoot;
     focusBefore: Element | null;
+    lastFocus?: HTMLElement; // in the page
     area?: ReturnType<typeof watchPageArea>;
     stopTheme?: () => void;
   } | null = null;
   let status: SchedulesViewProps['status'] = 'loading';
   let error: string | null = null;
   let theme: SchedulesViewProps['theme'] = 'dark';
-  let zone: string | null = null;
+  let zone: string | null = null; // of n8n, as last read; this browser may not know it
   let triggers: Map<string, Nodes> | null = null; // as last read in this opening
   let jobs: SchedulesViewProps['jobs'] = [];
   let request = 0; // the newest load; older answers are dropped
   let refreshing = 0; // own calls of refreshShared that are running
-  const versions = loadVersions();
+  const versions = createVersions();
   const switching = new Map<string, boolean>(); // workflow id -> a list can still be from before its switch-off
 
   const close = contained(() => {
@@ -108,6 +132,8 @@ export function createCommandHub(deps: CommandHubDeps): {
     close();
   };
 
+  const shownZone = () => (zone && usableZone(zone) ? zone : browserZone());
+
   const draw = contained(() => {
     if (!page) return;
     render(
@@ -116,7 +142,8 @@ export function createCommandHub(deps: CommandHubDeps): {
         <SchedulesView
           jobs={jobs}
           folders={deps.shared().folders}
-          timeZone={zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone}
+          timeZone={shownZone()}
+          unknownZone={zone && !usableZone(zone) ? zone : undefined}
           theme={theme}
           status={status}
           error={error}
@@ -130,27 +157,31 @@ export function createCommandHub(deps: CommandHubDeps): {
     );
   }, close);
 
-  /** Forgets the version of every workflow that runs again. A list read before a switch-off does not count. */
-  const dropRunning = () => {
-    const before = versions.size;
+  /**
+   * Forgets the version of every workflow that now runs another one. Seeing the same version run is no reason: a switch-off
+   * can take effect after its error. A list from before the switch-off does not count, also when that was in another tab.
+   */
+  const dropReplaced = (readFrom: number) => {
+    const kept = versions.read();
     for (const w of deps.shared().workflows) {
-      const kept = versions.get(w.id);
-      if (!kept || !w.active || switching.get(w.id)) continue;
-      if (kept.versionId === w.activeVersionId) triggers?.set(w.id, kept.nodes); // until the triggers are read again
-      versions.delete(w.id);
+      const version = kept.get(w.id);
+      if (!version || !w.activeVersionId || w.activeVersionId === version.versionId) continue;
+      if (!switching.get(w.id) && !(readFrom < version.at)) versions.remove(w.id);
     }
-    if (versions.size !== before) saveVersions(versions);
   };
 
   const build = () => {
     if (!triggers || !zone) return;
     const { workflows, assignments } = deps.shared();
     const known = workflows.filter((w) => triggers!.has(w.id)); // one that is new to us comes with the next read
+    const kept = versions.read();
     const nodes = known.map((w) => {
-      const kept = w.active ? undefined : versions.get(w.id);
-      return { workflowId: w.id, nodes: kept ? kept.nodes : triggers!.get(w.id)! };
+      const version = kept.get(w.id);
+      // For one that runs again this holds until the triggers are read again
+      const isShown = version && (!w.active || (version.nodes && version.versionId === w.activeVersionId));
+      return { workflowId: w.id, nodes: isShown ? version.nodes : triggers!.get(w.id)! };
     });
-    jobs = buildJobs(known, nodes, assignments, zone);
+    jobs = buildJobs(known, nodes, assignments, shownZone());
   };
 
   const load = async (refresh: boolean) => {
@@ -171,7 +202,12 @@ export function createCommandHub(deps: CommandHubDeps): {
       draw();
       const [read, readZone] = await Promise.all([
         deps.n8nApi.listTriggers(shared.workflows),
-        refresh || !zone ? deps.n8nApi.getInstanceTimezone() : zone,
+        refresh || !zone
+          ? deps.n8nApi.getInstanceTimezone().catch((err: unknown) => {
+              if (zone) return zone;
+              throw err;
+            })
+          : zone,
       ]);
       if (isOld()) return;
       triggers = new Map(read.map((t) => [t.workflowId, t.nodes]));
@@ -200,19 +236,25 @@ export function createCommandHub(deps: CommandHubDeps): {
     const on = !job.active; // the opposite of what the user saw
     if (switching.has(id)) throw new Error('It is still being switched. Try again in a moment.');
     const openedAs = page;
-    const remembered = versions.get(id)?.versionId; // before the read, as a refresh during it may drop the entry
+    const before = versions.read().get(id);
     const change = async () => {
       const now = await deps.n8nApi.getPublished(id); // the list can be old
       if (now.active === on) return; // a colleague did it, and may have published something newer
-      if (on && !remembered && now.versionId !== workflow.versionId) {
+      const version = versions.read().get(id);
+      // Another tab or the published hook can change what is remembered during the read
+      if (on && (version?.versionId !== before?.versionId || (!version && now.versionId !== workflow.versionId))) {
         throw new Error('It was changed in n8n a moment ago. Check it and switch it on again.');
       }
       if (!on && now.activeVersionId) {
         // Before the request, so that a page reload during it loses nothing
-        versions.set(id, { versionId: now.activeVersionId, nodes: now.nodes });
-        saveVersions(versions);
+        const nodes = now.nodes && now.nodes.filter((n) => readScheduleRules([n]).length > 0); // the page shows no others
+        versions.set(id, { versionId: now.activeVersionId, nodes, at: Date.now() });
       }
-      await deps.switchWorkflow({ ...workflow, checksum: now.checksum }, on, on ? remembered : undefined);
+      await deps.switchWorkflow({ ...workflow, checksum: now.checksum }, on, on ? version?.versionId : undefined);
+      if (!on || !version) return;
+      if (version.nodes) triggers?.set(id, version.nodes); // until the triggers are read again
+      // Another tab may have switched it off again before this answer came
+      if (versions.read().get(id)?.at === version.at) versions.remove(id);
     };
     switching.set(id, !on);
     const failure = await change().then(() => null, (err: unknown) => ({ err }));
@@ -221,6 +263,12 @@ export function createCommandHub(deps: CommandHubDeps): {
     switching.set(id, false);
     await refreshed;
     switching.delete(id);
+    const failed = deps.shared().error;
+    if (failed && page) {
+      status = 'error'; // whatever came of the switch, the list on screen is from before
+      error = failed;
+      draw();
+    }
     if (failure) {
       // Nobody sees the message of a page that is gone
       if (page !== openedAs) {
@@ -228,11 +276,6 @@ export function createCommandHub(deps: CommandHubDeps): {
       }
       throw failure.err;
     }
-    const failed = deps.shared().error;
-    if (!failed || !page) return;
-    status = 'error'; // switched, but the list on screen is from before
-    error = failed;
-    draw();
   };
 
   const open = contained(() => {
@@ -248,6 +291,9 @@ export function createCommandHub(deps: CommandHubDeps): {
     const opened: NonNullable<typeof page> = { host, shadow, focusBefore: focused };
     page = opened;
     injectShadowStyles(shadow, hubCss, deps.nonce);
+    shadow.addEventListener('focusin', (e) => {
+      opened.lastFocus = e.target as HTMLElement;
+    });
     document.body.append(host);
     entry.setCurrent(true);
     opened.area = watchPageArea(({ left, top }) => {
@@ -272,15 +318,48 @@ export function createCommandHub(deps: CommandHubDeps): {
   const toggle = () => (page ? close() : open());
 
   /**
+   * Takes focus back from what the page covers, where Enter and Space would press a button that nobody sees. Shift+Tab goes
+   * on to the sidebar entry and Tab to the heading. When n8n moved it by script, it returns to where it was in the page.
+   * It does so once, so that a focus trap of n8n's has the last word.
+   */
+  const keepFocus = contained((e: FocusEvent) => {
+    if (!page || movingFocus || !isFocusLost(e)) return;
+    const { host, shadow, lastFocus } = page;
+    const from = e.relatedTarget as Node | null;
+    movingFocus = true;
+    try {
+      if (tabKey === 'back' && (from === host || shadow.contains(from)) && entry.focus()) return;
+      const place = !tabKey && lastFocus?.isConnected ? lastFocus : shadow.querySelector('h1');
+      place?.focus({ preventScroll: !tabKey });
+    } finally {
+      movingFocus = false;
+    }
+  }, close);
+
+  const heldInHost = new Set<string>(); // keys that n8n saw go down and not yet come up
+  const holdInHost = (e: KeyboardEvent) => void heldInHost.add(codeOf(e));
+  let tabKey: 'forward' | 'back' | null = null; // while Tab is down
+  let movingFocus = false;
+
+  /**
    * Keeps keys and the clipboard away from n8n, whose canvas is behind the page. n8n listens on document in both phases, so this
    * stops them on window, before document. The browser's default action is not affected. Inside the page a copy of the
    * key is sent to where it was pressed: it is not composed, so it cannot leave the Shadow Root.
    */
   const shield = contained((e: Event) => {
-    if (!page) return;
     const path = e.composedPath();
-    if (isForHost(e)) return;
+    const { key: pressed, shiftKey: isBack } = e as KeyboardEvent;
+    if (e.type === 'keydown') tabKey = pressed !== 'Tab' ? null : isBack ? 'back' : 'forward';
+    if (e.type === 'keyup') {
+      tabKey = null;
+      if (heldInHost.delete(codeOf(e))) return; // n8n saw it go down, and waits for this
+    }
+    // These press the sidebar entry. In the editor n8n would open or rename the selected node as well.
+    const isEntryPressed = path.includes(entry.host) && (pressed === 'Enter' || pressed === ' ');
+    if (!isEntryPressed && (!page || isForHost(e))) return;
     e.stopPropagation();
+    if (e.type === 'keydown') heldInHost.delete(codeOf(e));
+    if (!page) return;
     if (e.type !== 'keydown' || !path.includes(page.shadow)) return;
     const { key, code, location, repeat, isComposing, ctrlKey, shiftKey, altKey, metaKey } = e as KeyboardEvent;
     const held = { key, code, location, repeat, isComposing, ctrlKey, shiftKey, altKey, metaKey };
@@ -295,22 +374,26 @@ export function createCommandHub(deps: CommandHubDeps): {
     onCheck: () => page?.area?.update(),
   });
   for (const type of KEY_EVENTS) window.addEventListener(type, shield, true);
+  document.addEventListener('keydown', holdInHost, true); // hears only what the shield and our shortcuts let through
+  window.addEventListener('focusin', keepFocus); // after n8n's own listeners, which are on document
 
   return {
     toggle,
     close,
     isOpen: () => page !== null,
-    sharedChanged: contained(() => {
-      dropRunning();
+    sharedChanged: contained((readFrom) => {
+      dropReplaced(readFrom);
       if (page && refreshing === 0) void load(false).catch(fail);
     }, close),
     forget: contained((workflowId) => {
-      if (typeof workflowId === 'string' && versions.delete(workflowId)) saveVersions(versions);
+      if (typeof workflowId === 'string') versions.remove(workflowId);
     }, close),
     destroy() {
       close();
       entry.destroy();
       for (const type of KEY_EVENTS) window.removeEventListener(type, shield, true);
+      document.removeEventListener('keydown', holdInHost, true);
+      window.removeEventListener('focusin', keepFocus);
     },
   };
 }

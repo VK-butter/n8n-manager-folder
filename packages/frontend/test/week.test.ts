@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkflowAssignment, WorkflowSummary } from '@n8n-fm/shared';
 import type { WorkflowTriggers } from '../src/host/n8n-client.js';
-import type { ScheduleRule } from '../src/hub/schedule-rules.js';
+import { readScheduleRules, type ScheduleRule } from '../src/hub/schedule-rules.js';
 import { buildJobs, minutesInHour, placeWeek, zonedNow, type ScheduleJob } from '../src/hub/week.js';
 
 const NOW = new Date('2026-12-17T05:00:00Z');
@@ -263,5 +263,22 @@ describe('buildJobs', () => {
       'UTC',
     );
     expect(jobs.map((j) => j.id)).toEqual(['c']);
+  });
+});
+
+describe('cron text with full ranges and steps runs on the days that n8n runs it', () => {
+  it.each([
+    // [cron, days with a run in the week of Monday 14 December 2026, next run listed under Monthly]
+    ['0 9 1 * 1-7', [], '2027-01-01'],
+    ['0 9 1 * 0-6', [], '2027-01-01'],
+    ['0 9 1 * */1', [], '2027-01-01'],
+    ['0 9 */1 * 1-5', [0, 1, 2, 3, 4], undefined],
+    ['0 9 1-31 * 1-5', [0, 1, 2, 3, 4], undefined],
+    ['0 9 * * 1/2', [0, 2, 4, 6], undefined],
+  ])('%s', (expression, days, next) => {
+    const node = { id: 'n', name: 'T', type: 'n8n-nodes-base.scheduleTrigger', parameters: { rule: { interval: [{ field: 'cronExpression', expression }] } } };
+    const week = placeWeek([job(readScheduleRules([node]), 'UTC')], new Date('2026-12-17T05:00:00Z'), 'UTC');
+    expect(week.cells.flatMap((hours, day) => (hours[9]!.length ? [day] : []))).toEqual(days);
+    expect(week.monthly[0]?.next?.toISOString().slice(0, 10)).toBe(next);
   });
 });

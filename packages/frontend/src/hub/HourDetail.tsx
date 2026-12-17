@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
+import { pad, plural } from './schedule-rules.js';
 import { minutesInHour, type PlacedWeek, type ScheduleJob } from './week.js';
-import { DAYS, pad, plural, type Cell } from './WeekGrid.js';
+import { DAYS, type Cell } from './WeekGrid.js';
 
 export type FolderLook = { name: string; path: string; dot: string };
 
@@ -57,6 +58,8 @@ export function HourDetail({ cell, now, week, day, filtered, alwaysOn, folderOf,
         ? `Later that day there are only switched off workflows, first in the ${pad(laterOff)}:00 hour.`
         : `The rest of ${DAYS[cell.day]} has nothing else.`;
   const time = (minute: number) => `${pad(cell.hour)}:${pad(minute)}`;
+  /** The label of this quarter would touch "now". It starts at its mark, and "now" has its middle there. */
+  const isNearNow = (quarter: number) => isNow && now.minute > quarter - 3 && now.minute < quarter + 7;
   const left = (minute: number) => ({ left: `${(minute / 60) * 100}%` });
 
   return (
@@ -88,7 +91,7 @@ export function HourDetail({ cell, now, week, day, filtered, alwaysOn, folderOf,
           <div class="ch-lane ch-scale" aria-hidden="true">
             <span />
             <span class="ch-track">
-              {[0, 15, 30, 45].map((m) => (
+              {[0, 15, 30, 45].filter((m) => !isNearNow(m)).map((m) => (
                 <span key={m} style={left(m)}>:{pad(m)}</span>
               ))}
               {isNow && <b style={left(now.minute)}>now</b>}
