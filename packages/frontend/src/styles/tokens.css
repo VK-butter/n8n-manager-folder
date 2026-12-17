@@ -233,6 +233,14 @@
   gap: 12px;
 }
 
+.fm-nav-static {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
 .fm-nav-group {
   display: flex;
   flex-direction: column;
@@ -380,6 +388,15 @@
 .fm-tree-row.is-drop-target {
   outline: 1.5px dashed var(--accent);
   background: var(--accent-soft);
+}
+
+.fm-tree-chevron-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 .fm-row-icon {

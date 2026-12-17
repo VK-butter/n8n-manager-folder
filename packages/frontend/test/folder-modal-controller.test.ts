@@ -17,6 +17,7 @@ import {
   type N8nHostPort,
   type PrefsPort,
 } from '../src/domain/folder-modal-controller.js';
+import { collectFolderSubtreeIds } from '../src/domain/folder-paths.js';
 import type { WorkflowDependenciesMap } from '../src/domain/relation-graph.js';
 import type { N8nTag, WorkflowSummary } from '../src/domain/workflows.js';
 import type { ViewPreferences } from '../src/host/prefs.js';
@@ -529,5 +530,169 @@ describe('Issue #19: dependency error surfacing', () => {
     expect(snap.loadError).toBeNull();
     expect(snap.workflows.map((w) => w.id)).toEqual(['w1']);
     expect(snap.dependenciesByWorkflow).toEqual({});
+  });
+});
+
+describe('FolderModalController & folder-paths (#22)', () => {
+  const makeFolder = (id: string, name: string, parentId: string | null, sortOrder = 0): ManagedFolder => ({
+    id,
+    name,
+    parentId,
+    sortOrder,
+    createdAt: '',
+    updatedAt: '',
+  });
+
+  const makeWf = (id: string, name: string, isArchived = false): WorkflowSummary => ({
+    id,
+    name,
+    active: !isArchived,
+    isArchived,
+    updatedAt: '2026-12-17T01:00:00Z',
+    tags: [],
+  });
+
+  it('collectFolderSubtreeIds traverses multi-level descendants and handles cycles and missing IDs safely', () => {
+    const folders: ManagedFolder[] = [
+      makeFolder('f-root', 'Root', null),
+      makeFolder('f-child', 'Child', 'f-root'),
+      makeFolder('f-grand', 'Grandchild', 'f-child'),
+      makeFolder('f-other', 'Other', null),
+    ];
+
+    expect(Array.from(collectFolderSubtreeIds('f-root', folders)).sort()).toEqual([
+      'f-child',
+      'f-grand',
+      'f-root',
+    ]);
+    expect(Array.from(collectFolderSubtreeIds('f-child', folders)).sort()).toEqual([
+      'f-child',
+      'f-grand',
+    ]);
+    expect(Array.from(collectFolderSubtreeIds('f-missing', folders))).toEqual([]);
+
+    const cyclic: ManagedFolder[] = [
+      makeFolder('f-a', 'A', 'f-b'),
+      makeFolder('f-b', 'B', 'f-a'),
+      makeFolder('f-c', 'C', 'f-b'),
+    ];
+    expect(Array.from(collectFolderSubtreeIds('f-a', cyclic)).sort()).toEqual(['f-a', 'f-b', 'f-c']);
+  });
+
+  it('computes recursive subtreeCount respecting showArchived and rolls up visibleWorkflows and relationGraph', async () => {
+    const folders: ManagedFolder[] = [
+      makeFolder('f-root', 'Root', null, 0),
+      makeFolder('f-child', 'Child', 'f-root', 0),
+      makeFolder('f-grand', 'Grandchild', 'f-child', 0),
+      makeFolder('f-other', 'Other', null, 1),
+    ];
+    const workflows: WorkflowSummary[] = [
+      makeWf('w-root', 'etl__root'),
+      makeWf('w-child', 'etl__child'),
+      makeWf('w-grand', 'etl__grand'),
+      makeWf('w-grand-arch', 'etl__grand_archived', true),
+      makeWf('w-other', 'ops__other'),
+      makeWf('w-unassigned', 'misc__unassigned'),
+    ];
+    const assignments: WorkflowAssignment[] = [
+      { workflowId: 'w-root', folderId: 'f-root', assignedAt: '' },
+      { workflowId: 'w-child', folderId: 'f-child', assignedAt: '' },
+      { workflowId: 'w-grand', folderId: 'f-grand', assignedAt: '' },
+      { workflowId: 'w-grand-arch', folderId: 'f-grand', assignedAt: '' },
+      { workflowId: 'w-other', folderId: 'f-other', assignedAt: '' },
+    ];
+    const deps: WorkflowDependenciesMap = {
+      'w-root': { dependencies: [{ id: 'w-grand', type: 'workflowCall' }] },
+    };
+
+    const { controller } = createHarness({ folders, workflows, assignments, deps });
+    await controller.refreshData();
+
+    // Verify subtreeCount without archived workflows
+    const snap1 = controller.getSnapshot();
+    const rootNode1 = snap1.folderTree.find((n) => n.folder.id === 'f-root')!;
+    const childNode1 = rootNode1.children[0]!;
+    const grandNode1 = childNode1.children[0]!;
+    expect(rootNode1.directCount).toBe(1);
+    expect(rootNode1.subtreeCount).toBe(3);
+    expect(childNode1.directCount).toBe(1);
+    expect(childNode1.subtreeCount).toBe(2);
+    expect(grandNode1.directCount).toBe(1);
+    expect(grandNode1.subtreeCount).toBe(1);
+
+    // Selecting Root rolls up Root -> Child -> Grandchild workflows and scopes relationGraph to subtree
+    controller.setActiveView({ kind: 'folder', folderId: 'f-root' });
+    const rootView = controller.getSnapshot();
+    expect(rootView.visibleWorkflows.map((w) => w.id).sort()).toEqual(['w-child', 'w-grand', 'w-root']);
+    expect(rootView.relationGraph.hasWorkflowRelations).toBe(true);
+    expect(rootView.relationGraph.nodes.find((n) => n.id === 'w-root')?.inScope).toBe(true);
+    expect(rootView.relationGraph.nodes.find((n) => n.id === 'w-grand')?.inScope).toBe(true);
+
+    // Selecting Child scopes only to Child + Grandchild
+    controller.setActiveView({ kind: 'folder', folderId: 'f-child' });
+    expect(
+      controller
+        .getSnapshot()
+        .visibleWorkflows.map((w) => w.id)
+        .sort(),
+    ).toEqual(['w-child', 'w-grand']);
+
+    // Toggling showArchived updates subtreeCount and visibleWorkflows
+    controller.toggleShowArchived();
+    const snap2 = controller.getSnapshot();
+    const rootNode2 = snap2.folderTree.find((n) => n.folder.id === 'f-root')!;
+    expect(rootNode2.subtreeCount).toBe(4);
+    expect(snap2.visibleWorkflows.map((w) => w.id).sort()).toEqual([
+      'w-child',
+      'w-grand',
+      'w-grand-arch',
+    ]);
+  });
+
+  it('assigns createWorkflow to active parent folder while duplicateWorkflow preserves source folder', async () => {
+    const folders: ManagedFolder[] = [
+      makeFolder('f-root', 'Root', null, 0),
+      makeFolder('f-child', 'Child', 'f-root', 0),
+      makeFolder('f-grand', 'Grandchild', 'f-child', 0),
+    ];
+    const workflows: WorkflowSummary[] = [
+      makeWf('w-child', 'etl__child'),
+      makeWf('w-grand', 'etl__grand'),
+      makeWf('w-unassigned', 'misc__unassigned'),
+    ];
+    const assignments: WorkflowAssignment[] = [
+      { workflowId: 'w-child', folderId: 'f-child', assignedAt: '' },
+      { workflowId: 'w-grand', folderId: 'f-grand', assignedAt: '' },
+    ];
+
+    const { controller, folderService } = createHarness({ folders, workflows, assignments });
+    await controller.refreshData();
+
+    // Viewing parent folder: createWorkflow assigns to active parent folder
+    controller.setActiveView({ kind: 'folder', folderId: 'f-root' });
+    await controller.createWorkflow();
+    expect(folderService.assignWorkflow).toHaveBeenLastCalledWith(expect.any(String), 'f-root');
+
+    // Viewing parent folder: duplicateWorkflow of grandchild workflow preserves grandchild folder
+    await controller.duplicateWorkflow('w-grand');
+    const dupGrand = controller.getSnapshot().workflows.find((w) => w.name === 'etl__grand Copy')!;
+    expect(controller.getSnapshot().assignmentsByWorkflow.get(dupGrand.id)).toBe('f-grand');
+
+    // Viewing parent folder: duplicateWorkflow of unassigned workflow falls back to active folder
+    await controller.duplicateWorkflow('w-unassigned');
+    const dupUnassignedInParent = controller
+      .getSnapshot()
+      .workflows.find((w) => w.name === 'misc__unassigned Copy')!;
+    expect(controller.getSnapshot().assignmentsByWorkflow.get(dupUnassignedInParent.id)).toBe('f-root');
+
+    // Viewing All Workflows: duplicateWorkflow preserves source child folder, and keeps unassigned unassigned
+    controller.setActiveView({ kind: 'all' });
+    await controller.duplicateWorkflow('w-child');
+    const dupChild = controller.getSnapshot().workflows.find((w) => w.name === 'etl__child Copy')!;
+    expect(controller.getSnapshot().assignmentsByWorkflow.get(dupChild.id)).toBe('f-child');
+
+    const assignCallsBefore = vi.mocked(folderService.assignWorkflow).mock.calls.length;
+    await controller.duplicateWorkflow('w-unassigned');
+    expect(vi.mocked(folderService.assignWorkflow).mock.calls.length).toBe(assignCallsBefore);
   });
 });

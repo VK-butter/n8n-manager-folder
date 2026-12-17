@@ -14,7 +14,7 @@ import type {
   WorkflowAssignment,
 } from '@n8n-fm/shared';
 import type { ActiveFolderView, SidebarSectionId, StageViewMode, ViewPreferences } from '../host/prefs.js';
-import { buildFolderPathLabel, getFolderAncestors } from './folder-paths.js';
+import { buildFolderPathLabel, collectFolderSubtreeIds, getFolderAncestors } from './folder-paths.js';
 import { buildFolderRelationGraph, type RelationGraphResult, type WorkflowDependenciesMap } from './relation-graph.js';
 import { BUILTIN_SMART_GROUPS, deriveWorkflowPrefillFromRule, evaluateSmartGroup } from './smart-group-eval.js';
 import type { N8nTag, WorkflowSummary } from './workflows.js';
@@ -61,6 +61,7 @@ export interface TreeNode {
   folder: ManagedFolder;
   children: TreeNode[];
   directCount: number;
+  subtreeCount: number;
 }
 
 export type FolderModalModalState =
@@ -154,10 +155,17 @@ export function buildFolderTree(
     for (const folder of items) {
       if (seen.has(folder.id)) continue;
       seen.add(folder.id);
+      const children = build(folder.id);
+      const directCount = countByFolder.get(folder.id) ?? 0;
+      const subtreeCount = children.reduce(
+        (sum, child) => sum + child.subtreeCount,
+        directCount,
+      );
       nodes.push({
         folder,
-        children: build(folder.id),
-        directCount: countByFolder.get(folder.id) ?? 0,
+        children,
+        directCount,
+        subtreeCount,
       });
     }
     return nodes;
@@ -249,13 +257,18 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
 
   const forceIncludeArchived = activeSmartGroup?.rule.status === 'archived';
   const q = raw.searchQuery.trim().toLowerCase();
+  const scopeFolderIds =
+    raw.activeView.kind === 'folder'
+      ? collectFolderSubtreeIds(raw.activeView.folderId, foldersById)
+      : null;
 
   const visibleWorkflows = raw.workflows
     .filter((wf) => {
       if (raw.activeView.kind === 'unassigned') {
         if (assignmentsByWorkflow.has(wf.id)) return false;
-      } else if (raw.activeView.kind === 'folder') {
-        if (assignmentsByWorkflow.get(wf.id) !== raw.activeView.folderId) return false;
+      } else if (scopeFolderIds) {
+        const assignedFolderId = assignmentsByWorkflow.get(wf.id);
+        if (!assignedFolderId || !scopeFolderIds.has(assignedFolderId)) return false;
       } else if (activeSmartGroup) {
         if (!evaluateSmartGroup(activeSmartGroup.rule, wf)) return false;
       }
@@ -754,9 +767,13 @@ export class FolderModalController {
 
   duplicateWorkflow(workflowId: string): Promise<boolean> {
     return this.runMutation('duplicateWorkflow', async () => {
+      const sourceFolderId = this.snapshot.assignmentsByWorkflow.get(workflowId) ?? null;
+      const targetFolderId =
+        sourceFolderId ??
+        (this.raw.activeView.kind === 'folder' ? this.raw.activeView.folderId : null);
       const created = await this.opts.n8nHost.duplicateWorkflow(workflowId);
-      if (this.raw.activeView.kind === 'folder') {
-        await this.opts.folderService.assignWorkflow(created.id, this.raw.activeView.folderId);
+      if (targetFolderId) {
+        await this.opts.folderService.assignWorkflow(created.id, targetFolderId);
       }
       await this.refreshData();
     });

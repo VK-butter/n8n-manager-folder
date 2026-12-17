@@ -125,27 +125,29 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
             onDragLeave={() => setDropTargetKey(null)}
             onDrop={(e) => void handleDrop(e, node.folder.id)}
           >
-            {hasKids && (
-              <button
-                type="button"
-                class="fm-icon-btn"
-                style={{ minWidth: '18px', height: '18px' }}
-                aria-label={isExpanded ? `Collapse ${node.folder.name}` : `Expand ${node.folder.name}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  controller.toggleExpand(node.folder.id);
-                }}
-              >
-                {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-              </button>
-            )}
+            <span class="fm-tree-chevron-slot">
+              {hasKids && (
+                <button
+                  type="button"
+                  class="fm-icon-btn"
+                  style={{ minWidth: '18px', width: '18px', height: '18px', padding: 0 }}
+                  aria-label={isExpanded ? `Collapse ${node.folder.name}` : `Expand ${node.folder.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    controller.toggleExpand(node.folder.id);
+                  }}
+                >
+                  {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                </button>
+              )}
+            </span>
             <span class="fm-row-icon">
               {isActive || isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}
             </span>
             <span class="fm-row-label" title={node.folder.name}>
               {node.folder.name}
             </span>
-            <span class="fm-count-badge">{node.directCount}</span>
+            <span class="fm-count-badge">{node.subtreeCount}</span>
             <div class="fm-row-actions" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
@@ -242,6 +244,40 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
       </div>
 
       <div class="fm-sidebar-scroll">
+        <div class="fm-nav-static" data-testid="fm-static-nav">
+          <div
+            class={`fm-tree-row ${snapshot.activeView.kind === 'all' ? 'is-active' : ''}`}
+            data-testid="fm-view-all"
+            onClick={() => controller.setActiveView({ kind: 'all' })}
+          >
+            <span class="fm-row-icon">
+              <Layers size={14} />
+            </span>
+            <span class="fm-row-label">All Workflows</span>
+            <span class="fm-count-badge">{snapshot.allVisibleWorkflowCount}</span>
+          </div>
+
+          <div
+            class={`fm-tree-row ${snapshot.activeView.kind === 'unassigned' ? 'is-active' : ''} ${
+              dropTargetKey === 'unassigned' ? 'is-drop-target' : ''
+            }`}
+            data-testid="fm-view-unassigned"
+            onClick={() => controller.setActiveView({ kind: 'unassigned' })}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDropTargetKey('unassigned');
+            }}
+            onDragLeave={() => setDropTargetKey(null)}
+            onDrop={(e) => void handleDrop(e, null)}
+          >
+            <span class="fm-row-icon">
+              <Inbox size={14} />
+            </span>
+            <span class="fm-row-label">Unassigned</span>
+            <span class="fm-count-badge">{snapshot.unassignedCount}</span>
+          </div>
+        </div>
+
         {/* Section 1: Pinned Items */}
         <section class={`fm-nav-group ${collapsedSections.has('pinned') ? 'is-collapsed' : ''}`}>
           <div class="fm-group-header">
@@ -357,38 +393,6 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
           </div>
 
           <div class="fm-group-items">
-            <div
-              class={`fm-tree-row ${snapshot.activeView.kind === 'all' ? 'is-active' : ''}`}
-              data-testid="fm-view-all"
-              onClick={() => controller.setActiveView({ kind: 'all' })}
-            >
-              <span class="fm-row-icon">
-                <Layers size={14} />
-              </span>
-              <span class="fm-row-label">All Workflows</span>
-              <span class="fm-count-badge">{snapshot.allVisibleWorkflowCount}</span>
-            </div>
-
-            <div
-              class={`fm-tree-row ${snapshot.activeView.kind === 'unassigned' ? 'is-active' : ''} ${
-                dropTargetKey === 'unassigned' ? 'is-drop-target' : ''
-              }`}
-              data-testid="fm-view-unassigned"
-              onClick={() => controller.setActiveView({ kind: 'unassigned' })}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDropTargetKey('unassigned');
-              }}
-              onDragLeave={() => setDropTargetKey(null)}
-              onDrop={(e) => void handleDrop(e, null)}
-            >
-              <span class="fm-row-icon">
-                <Inbox size={14} />
-              </span>
-              <span class="fm-row-label">Unassigned</span>
-              <span class="fm-count-badge">{snapshot.unassignedCount}</span>
-            </div>
-
             {creatingParentId === null && (
               <div class="fm-inline-form">
                 <input
