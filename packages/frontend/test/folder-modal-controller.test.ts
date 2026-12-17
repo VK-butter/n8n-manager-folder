@@ -278,6 +278,23 @@ describe('FolderModalController', () => {
     expect(controller.getSnapshot().error).toBeNull();
   });
 
+  it('recovers on the next refresh after data that it cannot use', async () => {
+    const { controller, n8nHost } = createHarness({
+      workflows: [
+        { id: 'w1', name: 'etl__orders', active: true, isArchived: false, updatedAt: '2026-12-17T01:00:00Z', tags: [] },
+      ],
+    });
+    vi.mocked(n8nHost.getWorkflowDependencies).mockResolvedValueOnce({
+      w1: { dependencies: [null] },
+    } as unknown as WorkflowDependenciesMap);
+    await controller.refreshData();
+    expect(controller.getSnapshot().loadError).not.toBeNull();
+
+    await controller.refreshData();
+    expect(controller.getSnapshot().loadError).toBeNull();
+    expect(controller.getSnapshot().workflows.map((w) => w.id)).toEqual(['w1']);
+  });
+
   it('keeps delete-folder and edit-tags sub-modals open on error and closes on success', async () => {
     const root: ManagedFolder = {
       id: 'f-root',

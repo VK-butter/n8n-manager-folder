@@ -400,8 +400,9 @@ export class FolderModalController {
   }
 
   private commit(patch: Partial<RawState>): void {
-    this.raw = { ...this.raw, ...patch };
-    this.snapshot = computeSnapshot(this.raw);
+    const raw = { ...this.raw, ...patch };
+    this.snapshot = computeSnapshot(raw); // throws on data it cannot use, which must not stay in this.raw
+    this.raw = raw;
     for (const listener of this.listeners) {
       listener(this.snapshot);
     }
