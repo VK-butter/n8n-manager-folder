@@ -13,7 +13,7 @@ The self-hosted sidecar service that serves the embedded UI bundle and persists 
 _Avoid_: backend proxy, plugin server, sidecar API
 
 **Managed Folder**:
-A shared hierarchical workflow folder owned by the Folder Service, where each workflow belongs to at most one folder and deleting a folder promotes its child folders and workflows upward without deleting workflows in n8n.
+A shared hierarchical workflow folder owned by the Folder Service, where each workflow belongs to at most one folder, sibling ordering and nesting are shared across users, selecting a parent folder rolls up all workflows across its descendant subtree, and deleting a folder promotes its child folders and workflows upward without deleting workflows in n8n.
 _Avoid_: native folder, directory, project, bucket
 
 **Unassigned**:
@@ -41,7 +41,7 @@ A shared, read-only dynamic workflow filter combining built-in presets (Publishe
 _Avoid_: virtual folder, tag tree, saved search
 
 **View Preferences**:
-Per-browser UI state such as expanded/collapsed folder nodes, temporary plugin visibility toggle, or the corner the Mascot sits in, kept locally without affecting shared Folder Service data.
+Per-browser UI state such as expanded/collapsed folder nodes, sidebar and workflow-table column widths, Relation Map layer toggles, temporary plugin visibility toggle, or the corner the Mascot sits in, kept locally without affecting shared Folder Service data.
 _Avoid_: UI metadata, metadata store, server config
 
 **Bulk Organizer**:
@@ -57,5 +57,5 @@ The automatic safety state in which the extension restores native Host UI visibi
 _Avoid_: crash handler, safe mode, bypass
 
 **Relation Map**:
-An interactive 2.5D isometric diagram inside the Folder Modal showing workflow calls, error-workflow links, data tables, and credentials for the active view.
+An interactive 2.5D isometric diagram inside the Folder Modal showing workflow calls, error-workflow links, data tables, and connected databases or external systems (derived from n8n credentials and native n8n icons) for the active view.
 _Avoid_: dependency chart, flow canvas, node graph

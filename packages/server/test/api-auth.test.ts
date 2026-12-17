@@ -323,6 +323,71 @@ describe('Folder Service API & Auth', () => {
     });
     expect(reordered.statusCode).toBe(200);
     expect(reordered.json().map((p: { id: string }) => p.id)).toEqual([p2.id, p1.id]);
+
+    // Folder reorder & reparent route
+    const sibling = (
+      await app.inject({
+        method: 'POST',
+        url: '/_folder-manager/api/v1/folders',
+        payload: { name: 'Sibling' },
+      })
+    ).json();
+
+    const reorderedFolders = await app.inject({
+      method: 'PATCH',
+      url: '/_folder-manager/api/v1/folders/reorder',
+      payload: {
+        folderId: sibling.id,
+        targetParentId: null,
+        orderedSiblingIds: [sibling.id, root.id],
+      },
+    });
+    expect(reorderedFolders.statusCode).toBe(200);
+    expect(
+      reorderedFolders
+        .json()
+        .filter((f: { parentId: string | null }) => f.parentId === null)
+        .map((f: { id: string; sortOrder: number }) => ({ id: f.id, sortOrder: f.sortOrder }))
+    ).toEqual([
+      { id: sibling.id, sortOrder: 0 },
+      { id: root.id, sortOrder: 1 },
+    ]);
+
+    const invalidReorder = await app.inject({
+      method: 'PATCH',
+      url: '/_folder-manager/api/v1/folders/reorder',
+      payload: {
+        folderId: sibling.id,
+        targetParentId: null,
+        orderedSiblingIds: [root.id],
+      },
+    });
+    expect(invalidReorder.statusCode).toBe(400);
+    expect(invalidReorder.json().error.code).toBe('VALIDATION_ERROR');
+
+    const cycleReorder = await app.inject({
+      method: 'PATCH',
+      url: '/_folder-manager/api/v1/folders/reorder',
+      payload: {
+        folderId: root.id,
+        targetParentId: child.id,
+        orderedSiblingIds: [root.id],
+      },
+    });
+    expect(cycleReorder.statusCode).toBe(400);
+    expect(cycleReorder.json().error.code).toBe('CYCLE_DETECTED');
+
+    const missingReorder = await app.inject({
+      method: 'PATCH',
+      url: '/_folder-manager/api/v1/folders/reorder',
+      payload: {
+        folderId: 'missing-folder',
+        targetParentId: null,
+        orderedSiblingIds: ['missing-folder'],
+      },
+    });
+    expect(missingReorder.statusCode).toBe(404);
+    expect(missingReorder.json().error.code).toBe('FOLDER_NOT_FOUND');
   });
 
   it('supports trusted-proxy and none auth modes and validates AUTH_MODE', async () => {

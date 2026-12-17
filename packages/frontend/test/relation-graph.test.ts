@@ -6,6 +6,7 @@ import {
   computeIsometricLayout,
   getBlockFaces,
   isoProject,
+  type CredentialAssetInfo,
   type WorkflowDependenciesMap,
 } from '../src/domain/relation-graph.js';
 import type { WorkflowSummary } from '../src/domain/workflows.js';
@@ -204,5 +205,100 @@ describe('buildFolderRelationGraph & isometric projection', () => {
       { id: 'b', name: 'B', parentId: 'a', sortOrder: 0, createdAt: '', updatedAt: '' },
     ];
     expect(buildFolderPathLabel('a', cyclic)).toBe('B / A');
+  });
+
+  it('enriches credentialId dependencies into database, external-system, and credential nodes with workflowResourceBreakdown (#23)', () => {
+    const deps: WorkflowDependenciesMap = {
+      w1: {
+        dependencies: [
+          { id: 'cred-pg', name: 'Orders DB', type: 'credentialId' },
+          { id: 'cred-slack', name: 'Ops Slack', type: 'credentialId' },
+          { id: 'cred-hdr', name: 'Auth Header', type: 'credentialId' },
+        ],
+      },
+    };
+    const credentialsById: Record<string, CredentialAssetInfo> = {
+      'cred-pg': {
+        id: 'cred-pg',
+        name: 'Orders DB',
+        type: 'postgres',
+        category: 'database',
+        displayType: 'Postgres',
+        iconUrl: '/icons/postgres.svg',
+      },
+      'cred-slack': {
+        id: 'cred-slack',
+        name: 'Ops Slack',
+        type: 'slackApi',
+        category: 'external-system',
+        displayType: 'Slack API',
+        iconUrl: '/icons/slack.dark.svg',
+        iconUrlLight: '/icons/slack.light.svg',
+      },
+      'cred-hdr': {
+        id: 'cred-hdr',
+        name: 'Auth Header',
+        type: 'httpHeaderAuth',
+        category: 'credential',
+        displayType: 'Header Auth',
+      },
+    };
+
+    const res = buildFolderRelationGraph({
+      visibleWorkflows: [allWorkflows[0]],
+      allWorkflows,
+      dependenciesByWorkflow: deps,
+      folders,
+      assignments,
+      includeCredentials: true,
+      credentialsById,
+    });
+
+    expect(res.hasWorkflowRelations).toBe(false);
+    expect(res.workflowRelationCounts.w1).toEqual({
+      callers: 0,
+      callees: 0,
+      dataTables: 0,
+      credentials: 3,
+      total: 3,
+    });
+    expect(res.workflowResourceBreakdown.w1).toEqual({
+      databases: 1,
+      systems: 1,
+      credentials: 1,
+    });
+
+    const dbNode = res.nodes.find((n) => n.id === 'cred:cred-pg');
+    expect(dbNode).toMatchObject({
+      kind: 'database',
+      category: 'database',
+      credentialType: 'postgres',
+      displayType: 'Postgres',
+      iconUrl: '/icons/postgres.svg',
+      source: 'dependency-index',
+      layer: 1,
+    });
+
+    const sysNode = res.nodes.find((n) => n.id === 'cred:cred-slack');
+    expect(sysNode).toMatchObject({
+      kind: 'external-system',
+      category: 'external-system',
+      credentialType: 'slackApi',
+      displayType: 'Slack API',
+      iconUrl: '/icons/slack.dark.svg',
+      iconUrlLight: '/icons/slack.light.svg',
+      source: 'dependency-index',
+      layer: 1,
+    });
+
+    const credNode = res.nodes.find((n) => n.id === 'cred:cred-hdr');
+    expect(credNode).toMatchObject({
+      kind: 'credential',
+      category: 'credential',
+      credentialType: 'httpHeaderAuth',
+      displayType: 'Header Auth',
+      source: 'dependency-index',
+      layer: 1,
+    });
   });
 });

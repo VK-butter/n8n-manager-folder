@@ -7,24 +7,43 @@ import type {
   ManagedFolder,
   PinnedItem,
   ReconcileResult,
+  ReorderFoldersInput,
   SmartGroup,
   SmartGroupRule,
   UpdateFolderInput,
   UpdateSmartGroupInput,
   WorkflowAssignment,
 } from '@n8n-fm/shared';
-import type { ActiveFolderView, SidebarSectionId, StageViewMode, ViewPreferences } from '../host/prefs.js';
-import { buildFolderPathLabel, getFolderAncestors } from './folder-paths.js';
-import { buildFolderRelationGraph, type RelationGraphResult, type WorkflowDependenciesMap } from './relation-graph.js';
+import {
+  DEFAULT_PREFS,
+  DEFAULT_SIDEBAR_WIDTH,
+  clampColumnWidth,
+  clampSidebarWidth,
+  type ActiveFolderView,
+  type ColumnWidths,
+  type ResizableColumnKey,
+  type SidebarSectionId,
+  type StageViewMode,
+  type ViewPreferences,
+} from '../host/prefs.js';
+import { buildFolderPathLabel, collectFolderSubtreeIds, getFolderAncestors } from './folder-paths.js';
+import {
+  buildFolderRelationGraph,
+  type CredentialAssetInfo,
+  type RelationGraphResult,
+  type WorkflowDependenciesMap,
+} from './relation-graph.js';
 import { BUILTIN_SMART_GROUPS, deriveWorkflowPrefillFromRule, evaluateSmartGroup } from './smart-group-eval.js';
 import type { N8nTag, WorkflowSummary } from './workflows.js';
 
 export const WORKFLOW_DRAG_MIME = 'application/x-n8n-fm-workflow';
+export const FOLDER_DRAG_MIME = 'application/x-n8n-fm-folder';
 
 export interface FolderServicePort {
   bootstrap(): Promise<BootstrapResponse>;
   createFolder(input: CreateFolderInput): Promise<ManagedFolder>;
   updateFolder(id: string, input: UpdateFolderInput): Promise<ManagedFolder>;
+  reorderFolders(input: ReorderFoldersInput): Promise<ManagedFolder[]>;
   deleteFolder(id: string): Promise<DeleteFolderResult>;
   assignWorkflow(workflowId: string, folderId: string | null): Promise<{ assignment: WorkflowAssignment | null }>;
   deleteAssignment(workflowId: string): Promise<{ removedWorkflowIds: string[] }>;
@@ -50,6 +69,9 @@ export interface N8nHostPort {
   unarchiveWorkflow(workflowId: string): Promise<void>;
   deleteWorkflow(workflow: WorkflowSummary): Promise<void>;
   getWorkflowDependencies(workflowIds: string[]): Promise<WorkflowDependenciesMap>;
+  getMcpEnabled?(): Promise<boolean>;
+  setWorkflowMcpAccess?(workflowId: string, availableInMCP: boolean, checksum?: string): Promise<void>;
+  getCredentialAssets?(): Promise<Record<string, CredentialAssetInfo>>;
 }
 
 export interface PrefsPort {
@@ -61,6 +83,7 @@ export interface TreeNode {
   folder: ManagedFolder;
   children: TreeNode[];
   directCount: number;
+  subtreeCount: number;
 }
 
 export type FolderModalModalState =
@@ -68,6 +91,7 @@ export type FolderModalModalState =
   | { kind: 'bulk-organizer' }
   | { kind: 'smart-group'; editing?: SmartGroup }
   | { kind: 'delete-folder'; folder: ManagedFolder; childCount: number; workflowCount: number }
+  | { kind: 'delete-workflow'; workflow: WorkflowSummary }
   | { kind: 'edit-tags'; workflow: WorkflowSummary };
 
 export interface BreadcrumbItem {
@@ -87,12 +111,14 @@ export interface FolderModalSnapshot {
   workflows: WorkflowSummary[];
   tags: N8nTag[];
   dependenciesByWorkflow: WorkflowDependenciesMap;
+  credentialsById: Record<string, CredentialAssetInfo>;
   selectedNodeId: string | null;
   showDataTables: boolean;
   showCredentials: boolean;
   activeView: ActiveFolderView;
   searchQuery: string;
-  pendingDeleteWorkflowId: string | null;
+  openWorkflowMenuId: string | null;
+  mcpEnabled: boolean;
   modalOpen: boolean;
   mascotFallback: boolean;
   prefs: ViewPreferences;
@@ -119,7 +145,12 @@ export interface FolderModalSnapshot {
   breadcrumbs: BreadcrumbItem[];
   orphanWorkflowIds: string[];
   relationGraph: RelationGraphResult;
-  scopeResourceCounts: { dataTables: number; credentials: number };
+  scopeResourceCounts: {
+    dataTables: number;
+    credentials: number;
+    databases?: number;
+    externalSystems?: number;
+  };
   resolvedStageMode: 'split' | 'list' | 'map';
 }
 
@@ -154,10 +185,17 @@ export function buildFolderTree(
     for (const folder of items) {
       if (seen.has(folder.id)) continue;
       seen.add(folder.id);
+      const children = build(folder.id);
+      const directCount = countByFolder.get(folder.id) ?? 0;
+      const subtreeCount = children.reduce(
+        (sum, child) => sum + child.subtreeCount,
+        directCount,
+      );
       nodes.push({
         folder,
-        children: build(folder.id),
-        directCount: countByFolder.get(folder.id) ?? 0,
+        children,
+        directCount,
+        subtreeCount,
       });
     }
     return nodes;
@@ -177,12 +215,12 @@ interface RawState {
   workflows: WorkflowSummary[];
   tags: N8nTag[];
   dependenciesByWorkflow: WorkflowDependenciesMap;
+  credentialsById: Record<string, CredentialAssetInfo>;
   selectedNodeId: string | null;
-  showDataTables: boolean;
-  showCredentials: boolean;
   activeView: ActiveFolderView;
   searchQuery: string;
-  pendingDeleteWorkflowId: string | null;
+  openWorkflowMenuId: string | null;
+  mcpEnabled: boolean;
   modalOpen: boolean;
   mascotFallback: boolean;
   prefs: ViewPreferences;
@@ -195,6 +233,7 @@ export interface FolderModalControllerOptions {
   n8nHost: N8nHostPort;
   prefsStorage: PrefsPort;
   navigateTo?: (path: string) => void;
+  openInNewTab?: (path: string) => void;
   isAuthenticatedPath?: () => boolean;
   onModalOpenChange?: (open: boolean) => void;
   onRefreshed?: (readFrom: number) => void; // readFrom: when the reading of the new data began
@@ -249,13 +288,18 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
 
   const forceIncludeArchived = activeSmartGroup?.rule.status === 'archived';
   const q = raw.searchQuery.trim().toLowerCase();
+  const scopeFolderIds =
+    raw.activeView.kind === 'folder'
+      ? collectFolderSubtreeIds(raw.activeView.folderId, foldersById)
+      : null;
 
   const visibleWorkflows = raw.workflows
     .filter((wf) => {
       if (raw.activeView.kind === 'unassigned') {
         if (assignmentsByWorkflow.has(wf.id)) return false;
-      } else if (raw.activeView.kind === 'folder') {
-        if (assignmentsByWorkflow.get(wf.id) !== raw.activeView.folderId) return false;
+      } else if (scopeFolderIds) {
+        const assignedFolderId = assignmentsByWorkflow.get(wf.id);
+        if (!assignedFolderId || !scopeFolderIds.has(assignedFolderId)) return false;
       } else if (activeSmartGroup) {
         if (!evaluateSmartGroup(activeSmartGroup.rule, wf)) return false;
       }
@@ -307,8 +351,9 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
     dependenciesByWorkflow: raw.dependenciesByWorkflow,
     folders: raw.folders,
     assignments: raw.assignments,
-    includeDataTables: raw.showDataTables,
-    includeCredentials: raw.showCredentials,
+    includeDataTables: raw.prefs.showDataTables,
+    includeCredentials: raw.prefs.showCredentials,
+    credentialsById: raw.credentialsById,
   });
 
   const dtIds = new Set<string>();
@@ -318,6 +363,13 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
       if (dep.type === 'dataTableId') dtIds.add(dep.id);
       else if (dep.type === 'credentialId') credIds.add(dep.id);
     }
+  }
+  let databases = 0;
+  let externalSystems = 0;
+  for (const credId of credIds) {
+    const cat = raw.credentialsById[credId]?.category;
+    if (cat === 'database') databases += 1;
+    else if (cat === 'external-system') externalSystems += 1;
   }
 
   const stageMode = raw.prefs.stageMode;
@@ -330,6 +382,8 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
 
   return {
     ...raw,
+    showDataTables: raw.prefs.showDataTables,
+    showCredentials: raw.prefs.showCredentials,
     foldersById,
     workflowsById,
     assignmentsByWorkflow,
@@ -349,7 +403,12 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
     breadcrumbs,
     orphanWorkflowIds,
     relationGraph,
-    scopeResourceCounts: { dataTables: dtIds.size, credentials: credIds.size },
+    scopeResourceCounts: {
+      dataTables: dtIds.size,
+      credentials: credIds.size,
+      databases,
+      externalSystems,
+    },
     resolvedStageMode,
   };
 }
@@ -373,15 +432,25 @@ export class FolderModalController {
       workflows: [],
       tags: [],
       dependenciesByWorkflow: {},
+      credentialsById: {},
       selectedNodeId: null,
-      showDataTables: false,
-      showCredentials: false,
       activeView: { kind: 'all' },
       searchQuery: '',
-      pendingDeleteWorkflowId: null,
+      openWorkflowMenuId: null,
+      mcpEnabled: false,
       modalOpen: false,
       mascotFallback: false,
-      prefs: opts.prefsStorage.load(),
+      prefs: (() => {
+        const loaded = opts.prefsStorage.load();
+        return {
+          ...DEFAULT_PREFS,
+          ...loaded,
+          showDataTables: Boolean(loaded.showDataTables),
+          showCredentials: Boolean(loaded.showCredentials),
+          sidebarWidth: clampSidebarWidth(loaded.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH),
+          columnWidths: loaded.columnWidths ? { ...loaded.columnWidths } : {},
+        };
+      })(),
       modal: { kind: 'none' },
       loadError: null,
     };
@@ -443,12 +512,16 @@ export class FolderModalController {
     this.commit({ searchQuery });
   }
 
-  setPendingDeleteWorkflowId(pendingDeleteWorkflowId: string | null): void {
-    this.commit({ pendingDeleteWorkflowId });
+  setOpenWorkflowMenuId(openWorkflowMenuId: string | null): void {
+    this.commit({ openWorkflowMenuId });
   }
 
   setActiveView(activeView: ActiveFolderView): void {
-    this.commit({ activeView, selectedNodeId: null, pendingDeleteWorkflowId: null });
+    this.commit({
+      activeView,
+      selectedNodeId: null,
+      openWorkflowMenuId: null,
+    });
   }
 
   selectNode(selectedNodeId: string | null): void {
@@ -456,11 +529,11 @@ export class FolderModalController {
   }
 
   toggleDataTables(): void {
-    this.commit({ showDataTables: !this.raw.showDataTables });
+    this.commit({ prefs: this.updatePrefs({ showDataTables: !this.raw.prefs.showDataTables }) });
   }
 
   toggleCredentials(): void {
-    this.commit({ showCredentials: !this.raw.showCredentials });
+    this.commit({ prefs: this.updatePrefs({ showCredentials: !this.raw.prefs.showCredentials }) });
   }
 
   toggleShowArchived(): void {
@@ -489,6 +562,30 @@ export class FolderModalController {
     this.commit({ prefs: this.updatePrefs({ collapsedSections: Array.from(set) }) });
   }
 
+  setSidebarWidth(width: number): void {
+    const nextWidth = clampSidebarWidth(width);
+    this.commit({ prefs: this.updatePrefs({ sidebarWidth: nextWidth }) });
+  }
+
+  resetSidebarWidth(): void {
+    this.commit({ prefs: this.updatePrefs({ sidebarWidth: DEFAULT_SIDEBAR_WIDTH }) });
+  }
+
+  setColumnWidth(column: ResizableColumnKey, width: number): void {
+    const nextWidth = clampColumnWidth(column, width);
+    const columnWidths: ColumnWidths = {
+      ...this.raw.prefs.columnWidths,
+      [column]: nextWidth,
+    };
+    this.commit({ prefs: this.updatePrefs({ columnWidths }) });
+  }
+
+  resetColumnWidth(column: ResizableColumnKey): void {
+    const columnWidths: ColumnWidths = { ...this.raw.prefs.columnWidths };
+    delete columnWidths[column];
+    this.commit({ prefs: this.updatePrefs({ columnWidths }) });
+  }
+
   openHub(): void {
     if (this.opts.isAuthenticatedPath && !this.opts.isAuthenticatedPath()) return;
     this.opts.onModalOpenChange?.(true);
@@ -498,7 +595,11 @@ export class FolderModalController {
 
   closeHub(): void {
     this.opts.onModalOpenChange?.(false);
-    this.commit({ modalOpen: false, modal: { kind: 'none' }, pendingDeleteWorkflowId: null });
+    this.commit({
+      modalOpen: false,
+      modal: { kind: 'none' },
+      openWorkflowMenuId: null,
+    });
   }
 
   toggleHub(): void {
@@ -515,6 +616,10 @@ export class FolderModalController {
       this.closeModal();
       return true;
     }
+    if (this.raw.openWorkflowMenuId !== null) {
+      this.setOpenWorkflowMenuId(null);
+      return true;
+    }
     if (this.raw.modalOpen) {
       this.closeHub();
       return true;
@@ -527,16 +632,38 @@ export class FolderModalController {
     this.opts.navigateTo?.(`/workflow/${encodeURIComponent(workflowId)}`);
   }
 
+  openWorkflowInNewTab(workflowId: string): void {
+    const path = `/workflow/${encodeURIComponent(workflowId)}`;
+    if (this.opts.openInNewTab) {
+      this.opts.openInNewTab(path);
+    } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(path, '_blank', 'noopener,noreferrer');
+    }
+    this.commit({ openWorkflowMenuId: null });
+  }
+
+  focusWorkflowOnMap(workflowId: string): void {
+    const nextPrefs =
+      this.snapshot.resolvedStageMode === 'list'
+        ? this.updatePrefs({ stageMode: 'split' })
+        : this.raw.prefs;
+    this.commit({
+      selectedNodeId: workflowId,
+      openWorkflowMenuId: null,
+      prefs: nextPrefs,
+    });
+  }
+
   openBulkOrganizer(): void {
-    this.commit({ modal: { kind: 'bulk-organizer' }, error: null });
+    this.commit({ modal: { kind: 'bulk-organizer' }, error: null, openWorkflowMenuId: null });
   }
 
   openSmartGroupModal(editing?: SmartGroup): void {
-    this.commit({ modal: { kind: 'smart-group', editing }, error: null });
+    this.commit({ modal: { kind: 'smart-group', editing }, error: null, openWorkflowMenuId: null });
   }
 
   openTagsModal(workflow: WorkflowSummary): void {
-    this.commit({ modal: { kind: 'edit-tags', workflow }, error: null });
+    this.commit({ modal: { kind: 'edit-tags', workflow }, error: null, openWorkflowMenuId: null });
   }
 
   requestDeleteFolder(folder: ManagedFolder): void {
@@ -544,7 +671,23 @@ export class FolderModalController {
     const workflowCount = this.raw.assignments.filter((a) => a.folderId === folder.id).length;
     this.commit({
       error: null,
+      openWorkflowMenuId: null,
       modal: { kind: 'delete-folder', folder, childCount, workflowCount },
+    });
+  }
+
+  requestDeleteWorkflow(workflow: WorkflowSummary): void {
+    if (!workflow.isArchived) {
+      this.commit({
+        openWorkflowMenuId: null,
+        error: 'Only archived workflows can be deleted',
+      });
+      return;
+    }
+    this.commit({
+      openWorkflowMenuId: null,
+      error: null,
+      modal: { kind: 'delete-workflow', workflow },
     });
   }
 
@@ -576,17 +719,36 @@ export class FolderModalController {
   private async loadOnce(): Promise<boolean> {
     this.commit({ loading: true, error: null });
     try {
-      const [boot, tags] = await Promise.all([
+      const [boot, tags, mcpEnabled, credentialsById] = await Promise.all([
         this.opts.folderService.bootstrap(),
         this.opts.n8nHost.listTags(),
+        this.raw.modalOpen && this.opts.n8nHost.getMcpEnabled
+          ? this.opts.n8nHost.getMcpEnabled().catch(() => false)
+          : Promise.resolve(this.raw.mcpEnabled),
+        this.raw.modalOpen && this.opts.n8nHost.getCredentialAssets
+          ? this.opts.n8nHost.getCredentialAssets().catch(() => ({}))
+          : Promise.resolve(this.raw.credentialsById),
       ]);
       const workflows = await this.opts.n8nHost.listWorkflows(tags);
-      const dependenciesByWorkflow = await this.opts.n8nHost
-        .getWorkflowDependencies(workflows.map((w) => w.id))
-        .catch(() => ({}));
+      let dependenciesByWorkflow: WorkflowDependenciesMap = {};
+      let dependencyError: string | null = null;
+      try {
+        dependenciesByWorkflow = await this.opts.n8nHost.getWorkflowDependencies(
+          workflows.map((w) => w.id),
+        );
+      } catch (err) {
+        const status = (err as { status?: number }).status;
+        if (status === 401) {
+          throw err;
+        }
+        if (status !== 404) {
+          dependencyError =
+            err instanceof Error ? err.message : 'Unable to load workflow dependencies';
+        }
+      }
       this.commit({
         loading: false,
-        error: null,
+        error: dependencyError,
         loadError: null,
         folders: boot.folders,
         assignments: boot.assignments,
@@ -595,6 +757,8 @@ export class FolderModalController {
         tags,
         workflows,
         dependenciesByWorkflow,
+        mcpEnabled,
+        credentialsById,
       });
       return true;
     } catch (err) {
@@ -648,6 +812,29 @@ export class FolderModalController {
       this.commit({
         folders: this.raw.folders.map((f) => (f.id === folderId ? updated : f)),
       });
+    });
+  }
+
+  reorderFolder(
+    folderId: string,
+    targetParentId: string | null,
+    orderedSiblingIds: string[],
+  ): Promise<boolean> {
+    return this.runMutation('reorderFolder', async () => {
+      const folders = await this.opts.folderService.reorderFolders({
+        folderId,
+        targetParentId,
+        orderedSiblingIds,
+      });
+      let nextPrefs = this.raw.prefs;
+      if (targetParentId) {
+        const expanded = new Set(this.raw.prefs.expandedFolderIds);
+        if (!expanded.has(targetParentId)) {
+          expanded.add(targetParentId);
+          nextPrefs = this.updatePrefs({ expandedFolderIds: Array.from(expanded) });
+        }
+      }
+      this.commit({ folders, prefs: nextPrefs });
     });
   }
 
@@ -725,8 +912,24 @@ export class FolderModalController {
   }
 
   togglePublish(workflow: WorkflowSummary): Promise<boolean> {
+    if (this.raw.openWorkflowMenuId !== null) this.commit({ openWorkflowMenuId: null });
     return this.runMutation('togglePublish', async () => {
       await this.opts.n8nHost.togglePublish(workflow, !workflow.active);
+      await this.refreshData();
+    });
+  }
+
+  toggleMcpAccess(workflow: WorkflowSummary): Promise<boolean> {
+    if (this.raw.openWorkflowMenuId !== null) this.commit({ openWorkflowMenuId: null });
+    return this.runMutation('toggleMcpAccess', async () => {
+      if (!this.opts.n8nHost.setWorkflowMcpAccess) {
+        throw new Error('MCP access toggle is not supported');
+      }
+      await this.opts.n8nHost.setWorkflowMcpAccess(
+        workflow.id,
+        !workflow.availableInMCP,
+        workflow.checksum,
+      );
       await this.refreshData();
     });
   }
@@ -740,16 +943,22 @@ export class FolderModalController {
   }
 
   duplicateWorkflow(workflowId: string): Promise<boolean> {
+    if (this.raw.openWorkflowMenuId !== null) this.commit({ openWorkflowMenuId: null });
     return this.runMutation('duplicateWorkflow', async () => {
+      const sourceFolderId = this.snapshot.assignmentsByWorkflow.get(workflowId) ?? null;
+      const targetFolderId =
+        sourceFolderId ??
+        (this.raw.activeView.kind === 'folder' ? this.raw.activeView.folderId : null);
       const created = await this.opts.n8nHost.duplicateWorkflow(workflowId);
-      if (this.raw.activeView.kind === 'folder') {
-        await this.opts.folderService.assignWorkflow(created.id, this.raw.activeView.folderId);
+      if (targetFolderId) {
+        await this.opts.folderService.assignWorkflow(created.id, targetFolderId);
       }
       await this.refreshData();
     });
   }
 
   archiveToggle(workflow: WorkflowSummary): Promise<boolean> {
+    if (this.raw.openWorkflowMenuId !== null) this.commit({ openWorkflowMenuId: null });
     return this.runMutation('archiveToggle', async () => {
       if (workflow.isArchived) {
         await this.opts.n8nHost.unarchiveWorkflow(workflow.id);
@@ -761,10 +970,20 @@ export class FolderModalController {
   }
 
   deleteWorkflow(workflow: WorkflowSummary): Promise<boolean> {
+    if (!workflow.isArchived) {
+      this.commit({
+        openWorkflowMenuId: null,
+        error: 'Only archived workflows can be deleted',
+      });
+      return Promise.resolve(false);
+    }
     return this.runMutation('deleteWorkflow', async () => {
       await this.opts.n8nHost.deleteWorkflow(workflow);
       await this.opts.folderService.deleteAssignment(workflow.id);
-      this.commit({ pendingDeleteWorkflowId: null });
+      this.commit({
+        modal: { kind: 'none' },
+        openWorkflowMenuId: null,
+      });
       await this.refreshData();
     });
   }

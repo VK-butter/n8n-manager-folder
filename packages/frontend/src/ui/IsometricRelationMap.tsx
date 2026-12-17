@@ -83,6 +83,8 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
   const [paused, setPaused] = useState<boolean>(prefersReduced);
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [failedIcons, setFailedIcons] = useState<Set<string>>(() => new Set());
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
     active: boolean;
     startX: number;
@@ -203,8 +205,27 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
     return lines;
   }, []);
 
+  const markIconFailed = (key: string) => {
+    setFailedIcons((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
+
+  const resolveIconUrl = (node: RelationGraphNode): string | undefined => {
+    const root = stageRef.current?.getRootNode();
+    const hostTheme = root instanceof ShadowRoot ? root.host.getAttribute('data-theme') : null;
+    const isLight =
+      hostTheme === 'light' ||
+      (typeof document !== 'undefined' && document.documentElement?.getAttribute('data-theme') === 'light');
+    return isLight ? (node.iconUrlLight ?? node.iconUrl) : (node.iconUrl ?? node.iconUrlLight);
+  };
+
   return (
     <div
+      ref={stageRef}
       class={`fm-split-stage ${mode === 'map' ? 'is-full' : ''}`}
       data-testid="fm-stage-container"
     >
@@ -229,7 +250,7 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
           onClick={onToggleCredentials}
         >
           <KeyRound size={12} />
-          <span>Credentials</span>
+          <span>Systems &amp; Creds</span>
           <span class="fm-num-pill">{credentialCount}</span>
         </button>
       </div>
@@ -435,6 +456,116 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
                 );
               }
 
+              if (node.kind === 'database' || node.kind === 'external-system') {
+                const isDb = node.kind === 'database';
+                const faces = getBlockFaces(gx, gy, 0.64, 0.64, isSelected ? 18 : 15);
+                const iconUrl = resolveIconUrl(node);
+                const iconKey = `${node.id}:${iconUrl ?? ''}`;
+                const showImg = Boolean(iconUrl && !failedIcons.has(iconKey));
+
+                return (
+                  <g
+                    key={node.id}
+                    role="button"
+                    tabIndex={0}
+                    class={`fm-iso-node ${isDb ? 'is-db' : 'is-sys'} ${isSelected ? 'is-selected' : ''}`}
+                    data-testid={`fm-iso-node-${node.resourceId}`}
+                    aria-label={`${isDb ? 'Database' : 'External System'} ${node.name}`}
+                    style={{ opacity: isDimmed ? 0.3 : 1 }}
+                    onMouseEnter={() => setHoveredId(node.id)}
+                    onMouseLeave={() => setHoveredId(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!dragRef.current.moved) onSelectNode(node.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectNode(node.id);
+                      }
+                    }}
+                  >
+                    <polygon
+                      points={faces.left}
+                      class={isDb ? 'fm-iso-face-db-left' : 'fm-iso-face-sys-left'}
+                    />
+                    <polygon
+                      points={faces.right}
+                      class={isDb ? 'fm-iso-face-db-right' : 'fm-iso-face-sys-right'}
+                    />
+                    <polygon
+                      points={faces.top}
+                      class={isDb ? 'fm-iso-face-db-top' : 'fm-iso-face-sys-top'}
+                    />
+                    {showImg ? (
+                      <>
+                        <circle
+                          cx={faces.cx}
+                          cy={faces.cy - 2}
+                          r="10.5"
+                          class="fm-iso-icon-badge"
+                        />
+                        <image
+                          href={iconUrl}
+                          x={faces.cx - 8}
+                          y={faces.cy - 10}
+                          width="16"
+                          height="16"
+                          preserveAspectRatio="xMidYMid meet"
+                          onError={() => markIconFailed(iconKey)}
+                        />
+                      </>
+                    ) : isDb ? (
+                      <g data-testid="fm-iso-fallback-icon" aria-hidden="true">
+                        <ellipse
+                          cx={faces.cx}
+                          cy={faces.cy - 5}
+                          rx="6"
+                          ry="2.4"
+                          fill="none"
+                          stroke="#38bdf8"
+                          stroke-width="1.3"
+                        />
+                        <path
+                          d={`M ${faces.cx - 6} ${faces.cy - 5} v 6 c 0 1.4 2.7 2.4 6 2.4 s 6 -1 6 -2.4 v -6`}
+                          fill="none"
+                          stroke="#38bdf8"
+                          stroke-width="1.3"
+                        />
+                      </g>
+                    ) : (
+                      <g data-testid="fm-iso-fallback-icon" aria-hidden="true">
+                        <circle
+                          cx={faces.cx}
+                          cy={faces.cy - 2}
+                          r="6"
+                          fill="none"
+                          stroke="#34d399"
+                          stroke-width="1.3"
+                        />
+                        <ellipse
+                          cx={faces.cx}
+                          cy={faces.cy - 2}
+                          rx="2.6"
+                          ry="6"
+                          fill="none"
+                          stroke="#34d399"
+                          stroke-width="1.1"
+                        />
+                        <line
+                          x1={faces.cx - 6}
+                          y1={faces.cy - 2}
+                          x2={faces.cx + 6}
+                          y2={faces.cy - 2}
+                          stroke="#34d399"
+                          stroke-width="1.1"
+                        />
+                      </g>
+                    )}
+                  </g>
+                );
+              }
+
               if (node.kind === 'credential') {
                 const faces = getBlockFaces(gx, gy, 0.56, 0.56, 13);
                 return (
@@ -564,15 +695,17 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
             <div class="fm-inspector-left">
               <span
                 class={`fm-status-dot ${
-                  activeNode.kind === 'data-table'
+                  activeNode.kind === 'data-table' || activeNode.kind === 'database'
                     ? 'dot-running'
-                    : activeNode.kind === 'credential'
-                      ? 'dot-paused'
-                      : activeNode.archived
+                    : activeNode.kind === 'external-system'
+                      ? 'dot-healthy'
+                      : activeNode.kind === 'credential'
                         ? 'dot-paused'
-                        : activeNode.active
-                          ? 'dot-healthy'
-                          : 'dot-idle'
+                        : activeNode.archived
+                          ? 'dot-paused'
+                          : activeNode.active
+                            ? 'dot-healthy'
+                            : 'dot-idle'
                 }`}
               />
               <span class="fm-inspector-name" title={activeNode.name}>
@@ -583,9 +716,13 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
                   ? `External (${activeNode.folderName ?? 'Unassigned'})`
                   : activeNode.kind === 'data-table'
                     ? 'Data Table'
-                    : activeNode.kind === 'credential'
-                      ? 'Credential'
-                      : activeNode.folderName ?? 'Current Scope'}
+                    : activeNode.kind === 'database'
+                      ? `Database${activeNode.displayType || activeNode.credentialType ? ` (${activeNode.displayType ?? activeNode.credentialType})` : ''}`
+                      : activeNode.kind === 'external-system'
+                        ? `External System${activeNode.displayType || activeNode.credentialType ? ` (${activeNode.displayType ?? activeNode.credentialType})` : ''}`
+                        : activeNode.kind === 'credential'
+                          ? `Credential${activeNode.displayType || activeNode.credentialType ? ` (${activeNode.displayType ?? activeNode.credentialType})` : ''}`
+                          : activeNode.folderName ?? 'Current Scope'}
                 {' · '}
                 {activeCallers.length} caller{activeCallers.length === 1 ? '' : 's'} ·{' '}
                 {activeCallees.length} callee{activeCallees.length === 1 ? '' : 's'}
@@ -618,7 +755,7 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
           </>
         ) : (
           <div class="fm-inspector-meta">
-            No workflow-to-workflow calls detected in this view. Toggle Data Tables or Credentials above.
+            No workflow-to-workflow calls detected in this view. Toggle Data Tables or Systems &amp; Creds above.
           </div>
         )}
       </div>

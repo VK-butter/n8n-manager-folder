@@ -14,6 +14,7 @@ import {
   type DeleteFolderResult,
   type ManagedFolder,
   type PinnedItem,
+  type ReorderFoldersInput,
   type SmartGroup,
   type UpdateFolderInput,
   type UpdateSmartGroupInput,
@@ -229,6 +230,71 @@ export class SqliteFolderStore implements FolderStore {
     });
   }
 
+  private validateReparentTarget(
+    db: DatabaseSyncType,
+    folderId: string,
+    nextParentId: string | null
+  ): void {
+    if (nextParentId === folderId) {
+      throw new StoreError('CYCLE_DETECTED', 'A folder cannot be its own parent');
+    }
+
+    if (nextParentId === null) return;
+
+    const allRows = db.prepare('SELECT id, parent_id FROM folders').all() as Array<{
+      id: string;
+      parent_id: string | null;
+    }>;
+    const parentById = new Map(allRows.map((r) => [r.id, r.parent_id]));
+    let cursor: string | null = nextParentId;
+    let parentDepth = 0;
+    const seen = new Set<string>();
+    while (cursor !== null) {
+      if (cursor === folderId) {
+        throw new StoreError(
+          'CYCLE_DETECTED',
+          'Cannot move a folder inside one of its descendants'
+        );
+      }
+      if (seen.has(cursor)) {
+        throw new StoreError('CYCLE_DETECTED', 'Folder hierarchy contains a cycle');
+      }
+      if (!parentById.has(cursor)) {
+        throw new StoreError('PARENT_NOT_FOUND', `Parent folder ${cursor} not found`);
+      }
+      seen.add(cursor);
+      parentDepth += 1;
+      cursor = parentById.get(cursor) ?? null;
+    }
+
+    const subtreeHeight = this.getMaxSubtreeDepthFromRows(allRows, folderId);
+    if (parentDepth + subtreeHeight > MAX_FOLDER_DEPTH) {
+      throw new StoreError(
+        'MAX_DEPTH_EXCEEDED',
+        `Moving folder would exceed max depth of ${MAX_FOLDER_DEPTH}`
+      );
+    }
+  }
+
+  private getChildrenForOrder(
+    db: DatabaseSyncType,
+    parentId: string | null
+  ): Array<{ id: string; sort_order: number }> {
+    return (
+      parentId === null
+        ? db
+            .prepare(
+              'SELECT id, sort_order FROM folders WHERE parent_id IS NULL ORDER BY sort_order ASC, name COLLATE NOCASE ASC'
+            )
+            .all()
+        : db
+            .prepare(
+              'SELECT id, sort_order FROM folders WHERE parent_id = ? ORDER BY sort_order ASC, name COLLATE NOCASE ASC'
+            )
+            .all(parentId)
+    ) as Array<{ id: string; sort_order: number }>;
+  }
+
   async updateFolder(id: string, input: UpdateFolderInput): Promise<ManagedFolder> {
     return this.inTx((db) => {
       const existing = db
@@ -239,45 +305,7 @@ export class SqliteFolderStore implements FolderStore {
       }
 
       const nextParentId = input.parentId !== undefined ? input.parentId : existing.parent_id;
-      if (nextParentId === id) {
-        throw new StoreError('CYCLE_DETECTED', 'A folder cannot be its own parent');
-      }
-
-      if (nextParentId !== null) {
-        const allRows = db.prepare('SELECT id, parent_id FROM folders').all() as Array<{
-          id: string;
-          parent_id: string | null;
-        }>;
-        const parentById = new Map(allRows.map((r) => [r.id, r.parent_id]));
-        let cursor: string | null = nextParentId;
-        let parentDepth = 0;
-        const seen = new Set<string>();
-        while (cursor !== null) {
-          if (cursor === id) {
-            throw new StoreError(
-              'CYCLE_DETECTED',
-              'Cannot move a folder inside one of its descendants'
-            );
-          }
-          if (seen.has(cursor)) {
-            throw new StoreError('CYCLE_DETECTED', 'Folder hierarchy contains a cycle');
-          }
-          if (!parentById.has(cursor)) {
-            throw new StoreError('PARENT_NOT_FOUND', `Parent folder ${cursor} not found`);
-          }
-          seen.add(cursor);
-          parentDepth += 1;
-          cursor = parentById.get(cursor) ?? null;
-        }
-
-        const subtreeHeight = this.getMaxSubtreeDepthFromRows(allRows, id);
-        if (parentDepth + subtreeHeight > MAX_FOLDER_DEPTH) {
-          throw new StoreError(
-            'MAX_DEPTH_EXCEEDED',
-            `Moving folder would exceed max depth of ${MAX_FOLDER_DEPTH}`
-          );
-        }
-      }
+      this.validateReparentTarget(db, id, nextParentId);
 
       const now = new Date().toISOString();
       db.prepare(
@@ -294,6 +322,71 @@ export class SqliteFolderStore implements FolderStore {
         .prepare('SELECT * FROM folders WHERE id = ?')
         .get(id) as unknown as FolderRow;
       return mapFolder(updated);
+    });
+  }
+
+  async reorderFolders(input: ReorderFoldersInput): Promise<ManagedFolder[]> {
+    return this.inTx((db) => {
+      const existing = db
+        .prepare('SELECT * FROM folders WHERE id = ?')
+        .get(input.folderId) as unknown as FolderRow | undefined;
+      if (!existing) {
+        throw new StoreError('FOLDER_NOT_FOUND', `Folder ${input.folderId} not found`);
+      }
+
+      this.validateReparentTarget(db, input.folderId, input.targetParentId);
+
+      const now = new Date().toISOString();
+      const oldParentId = existing.parent_id;
+      const parentChanged = oldParentId !== input.targetParentId;
+      if (parentChanged) {
+        db.prepare('UPDATE folders SET parent_id = ?, updated_at = ? WHERE id = ?').run(
+          input.targetParentId,
+          now,
+          input.folderId
+        );
+      }
+
+      const targetChildren = this.getChildrenForOrder(db, input.targetParentId);
+      const sortById = new Map(targetChildren.map((c) => [c.id, c.sort_order]));
+      const seen = new Set<string>();
+      const finalOrder: string[] = [];
+
+      for (const id of input.orderedSiblingIds) {
+        if (sortById.has(id) && !seen.has(id)) {
+          seen.add(id);
+          finalOrder.push(id);
+        }
+      }
+      for (const child of targetChildren) {
+        if (!seen.has(child.id)) {
+          seen.add(child.id);
+          finalOrder.push(child.id);
+        }
+      }
+
+      const updateOrderStmt = db.prepare(
+        'UPDATE folders SET sort_order = ?, updated_at = ? WHERE id = ?'
+      );
+      finalOrder.forEach((id, idx) => {
+        if (sortById.get(id) !== idx) {
+          updateOrderStmt.run(idx, now, id);
+        }
+      });
+
+      if (parentChanged) {
+        const oldChildren = this.getChildrenForOrder(db, oldParentId);
+        oldChildren.forEach((child, idx) => {
+          if (child.sort_order !== idx) {
+            updateOrderStmt.run(idx, now, child.id);
+          }
+        });
+      }
+
+      const rows = db
+        .prepare('SELECT * FROM folders ORDER BY sort_order ASC, name COLLATE NOCASE ASC')
+        .all() as unknown as FolderRow[];
+      return rows.map(mapFolder);
     });
   }
 

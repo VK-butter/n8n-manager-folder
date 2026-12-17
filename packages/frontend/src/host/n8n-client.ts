@@ -1,5 +1,9 @@
 import type { N8nHostPort } from '../domain/folder-modal-controller.js';
-import type { WorkflowDependenciesMap } from '../domain/relation-graph.js';
+import type {
+  CredentialAssetInfo,
+  CredentialResourceCategory,
+  WorkflowDependenciesMap,
+} from '../domain/relation-graph.js';
 import type { N8nTag, WorkflowSummary } from '../domain/workflows.js';
 import { getN8nBrowserId, requestJson } from './http.js';
 
@@ -69,9 +73,203 @@ function triggersOf(nodes: unknown[]): TriggerNode[] {
   });
 }
 
+interface RawCredential {
+  id: string;
+  name?: string;
+  type?: string;
+}
+
+interface RawCredentialTypeDef {
+  name?: string;
+  displayName?: string;
+  icon?: unknown;
+  iconUrl?: unknown;
+}
+
+interface RawNodeTypeDef {
+  name?: string;
+  displayName?: string;
+  iconUrl?: unknown;
+  group?: unknown;
+  credentials?: Array<{ name?: string }>;
+  codex?: {
+    categories?: unknown;
+    subcategories?: Record<string, unknown>;
+  };
+}
+
+const GENERIC_AUTH_TYPES = new Set([
+  'httpbasicauth',
+  'httpheaderauth',
+  'httpbearerauth',
+  'httpqueryauth',
+  'oauth2api',
+  'oauth1api',
+  'jwtauth',
+  'httpcustomauth',
+]);
+
+const DATABASE_TYPE_KEYWORDS = [
+  'postgres',
+  'mysql',
+  'mariadb',
+  'mongodb',
+  'redis',
+  'mssql',
+  'microsoftsql',
+  'sqlite',
+  'clickhouse',
+  'oracle',
+  'snowflake',
+  'bigquery',
+  'elasticsearch',
+  'opensearch',
+  'dynamodb',
+  'firestore',
+  'supabase',
+  'neon',
+  'pinecone',
+  'qdrant',
+  'weaviate',
+  'milvus',
+  'chroma',
+  'timescaledb',
+  'influxdb',
+  'cassandra',
+  'neo4j',
+  'redshift',
+  'athena',
+  'duckdb',
+];
+
+const EXTERNAL_SYSTEM_CATEGORIES = new Set([
+  'communication',
+  'marketing',
+  'sales',
+  'productivity',
+  'development',
+  'finance & accounting',
+  'analytics',
+  'support',
+  'cybersecurity',
+  'ai',
+  'cloud',
+  'data & storage',
+]);
+
+function normalizeIconPath(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const schemeCheck = trimmed.replace(/[\u0000-\u0020]+/g, '');
+  if (schemeCheck.startsWith('//')) return undefined;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(schemeCheck)) {
+    return /^https?:/i.test(schemeCheck) ? trimmed : undefined;
+  }
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+function normalizeIconUrl(raw: unknown): { iconUrl?: string; iconUrlLight?: string } {
+  if (typeof raw === 'string') {
+    const iconUrl = normalizeIconPath(raw);
+    return iconUrl ? { iconUrl } : {};
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as { light?: unknown; dark?: unknown };
+    const dark = normalizeIconPath(obj.dark);
+    const light = normalizeIconPath(obj.light);
+    const primary = dark ?? light;
+    if (!primary) return {};
+    return light ? { iconUrl: primary, iconUrlLight: light } : { iconUrl: primary };
+  }
+  return {};
+}
+
+function indexTypeDefs<T extends { name?: string }>(raw: unknown): Map<string, T> {
+  const map = new Map<string, T>();
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item && typeof item === 'object' && typeof (item as T).name === 'string') {
+        const name = (item as T).name!;
+        if (name) map.set(name, item as T);
+      }
+    }
+    return map;
+  }
+  if (raw && typeof raw === 'object') {
+    for (const [key, val] of Object.entries(raw)) {
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        const typed = val as T;
+        const name = typeof typed.name === 'string' && typed.name ? typed.name : key;
+        if (name) map.set(name, typed);
+      }
+    }
+  }
+  return map;
+}
+
+function toStringArray(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
+}
+
+function classifyCredentialAsset(params: {
+  credType: string;
+  displayType?: string;
+  iconUrl?: string;
+  resolvedNode?: RawNodeTypeDef;
+}): CredentialResourceCategory {
+  const { credType, displayType, iconUrl, resolvedNode } = params;
+  const typeLower = credType.toLowerCase();
+  if (GENERIC_AUTH_TYPES.has(typeLower)) {
+    return 'credential';
+  }
+
+  const categories = toStringArray(resolvedNode?.codex?.categories);
+  const groups = toStringArray(resolvedNode?.group);
+  const hasDataStorage =
+    categories.some((c) => c.toLowerCase() === 'data & storage') ||
+    groups.some((g) => g.toLowerCase() === 'data & storage');
+
+  if (hasDataStorage) {
+    const subcats = toStringArray(resolvedNode?.codex?.subcategories?.['Data & Storage']).map((s) =>
+      s.toLowerCase(),
+    );
+    if (subcats.length > 0) {
+      if (subcats.includes('databases') || subcats.includes('vector stores')) {
+        return 'database';
+      }
+    } else {
+      const hint = `${credType} ${displayType ?? ''} ${resolvedNode?.displayName ?? ''}`;
+      if (!/spreadsheet|sheet|excel|csv|drive|dropbox|onedrive|s3|ftp|file/i.test(hint)) {
+        return 'database';
+      }
+    }
+  }
+
+  const searchText = `${typeLower} ${(displayType ?? '').toLowerCase()}`;
+  if (
+    !/spreadsheet|sheet|excel/i.test(searchText) &&
+    DATABASE_TYPE_KEYWORDS.some((kw) => searchText.includes(kw))
+  ) {
+    return 'database';
+  }
+
+  const hasExternalCategory = [...categories, ...groups].some((c) =>
+    EXTERNAL_SYSTEM_CATEGORIES.has(c.toLowerCase()),
+  );
+  if (hasExternalCategory || iconUrl) {
+    return 'external-system';
+  }
+
+  return 'credential';
+}
+
 export class N8nRestClient implements N8nHostPort {
   private readonly base: string;
   private published = new Map<string, TriggerNode[]>(); // trigger nodes of the versions that ran at the last listTriggers
+  private mcpEnabledCache: boolean | null = null;
+  private credentialTypesCache: Map<string, RawCredentialTypeDef> | null = null;
+  private nodeTypesCache: Map<string, RawNodeTypeDef> | null = null;
 
   constructor(restPrefix = 'rest') {
     this.base = `/${restPrefix.replace(/^\/+|\/+$/g, '')}`;
@@ -149,6 +347,8 @@ export class N8nRestClient implements N8nHostPort {
         versionId: w.versionId,
         activeVersionId: w.activeVersionId,
         timezone: typeof tz === 'string' && tz && tz !== 'DEFAULT' ? tz : undefined,
+        availableInMCP:
+          typeof w.settings?.availableInMCP === 'boolean' ? w.settings.availableInMCP : undefined,
         checksum: w.checksum,
         updatedAt: w.updatedAt ?? new Date().toISOString(),
         createdAt: w.createdAt,
@@ -225,6 +425,39 @@ export class N8nRestClient implements N8nHostPort {
     const s = await this.request<{ timezone?: unknown }>('/settings');
     if (typeof s?.timezone !== 'string' || !s.timezone) throw new Error('n8n did not say which time zone it uses.');
     return s.timezone;
+  }
+
+  async getMcpEnabled(): Promise<boolean> {
+    if (this.mcpEnabledCache !== null) return this.mcpEnabledCache;
+    try {
+      const s = await this.request<{
+        moduleSettings?: { mcp?: { enabled?: unknown } };
+        mcp?: { enabled?: unknown };
+        mcpEnabled?: unknown;
+      }>('/settings');
+      const enabled = Boolean(s?.moduleSettings?.mcp?.enabled ?? s?.mcp?.enabled ?? s?.mcpEnabled);
+      this.mcpEnabledCache = enabled;
+      return enabled;
+    } catch {
+      return false;
+    }
+  }
+
+  async setWorkflowMcpAccess(
+    workflowId: string,
+    availableInMCP: boolean,
+    checksum?: string,
+  ): Promise<void> {
+    const current = await this.request<RawWorkflow>(`/workflows/${encodeURIComponent(workflowId)}`);
+    const settings = { ...(current.settings ?? {}), availableInMCP };
+    const expectedChecksum = checksum ?? current.checksum;
+    await this.request(`/workflows/${encodeURIComponent(workflowId)}?forceSave=true`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        settings,
+        ...(expectedChecksum ? { expectedChecksum } : {}),
+      }),
+    });
   }
 
   async createWorkflow(options: { name?: string; tagIds?: string[] }): Promise<WorkflowSummary> {
@@ -377,31 +610,155 @@ export class N8nRestClient implements N8nHostPort {
 
   async getWorkflowDependencies(workflowIds: string[]): Promise<WorkflowDependenciesMap> {
     if (workflowIds.length === 0) return {};
+    const DEPENDENCY_BATCH_SIZE = 100;
+    const DEPENDENCY_CONCURRENCY = 4;
+    const chunks: string[][] = [];
+    for (let i = 0; i < workflowIds.length; i += DEPENDENCY_BATCH_SIZE) {
+      chunks.push(workflowIds.slice(i, i + DEPENDENCY_BATCH_SIZE));
+    }
+
     const merged: WorkflowDependenciesMap = {};
-    const batchSize = 200;
-    try {
-      for (let i = 0; i < workflowIds.length; i += batchSize) {
-        const chunk = workflowIds.slice(i, i + batchSize);
-        const payload = await this.request<unknown>('/workflow-dependencies/details', {
-          method: 'POST',
-          body: JSON.stringify({
-            resourceIds: chunk,
-            resourceType: 'workflow',
-          }),
-        });
-        const unwrapped = unwrapData<WorkflowDependenciesMap>(payload);
-        if (unwrapped && typeof unwrapped === 'object') {
-          Object.assign(merged, unwrapped);
+    let nextIndex = 0;
+    const workerCount = Math.min(DEPENDENCY_CONCURRENCY, chunks.length);
+
+    const runWorker = async () => {
+      while (nextIndex < chunks.length) {
+        const chunk = chunks[nextIndex];
+        nextIndex += 1;
+        try {
+          const payload = await this.request<unknown>('/workflow-dependencies/details', {
+            method: 'POST',
+            body: JSON.stringify({
+              resourceIds: chunk,
+              resourceType: 'workflow',
+            }),
+          });
+          const unwrapped = unwrapData<WorkflowDependenciesMap>(payload);
+          if (unwrapped && typeof unwrapped === 'object') {
+            Object.assign(merged, unwrapped);
+          }
+        } catch (err) {
+          const status = (err as { status?: number }).status;
+          // Older n8n 2.x instances without the dependency index return 404
+          if (status !== 404) {
+            throw err;
+          }
         }
       }
-      return merged;
-    } catch (err) {
-      const status = (err as { status?: number }).status;
-      // n8n 2.x or instances without the dependency index return 404/400/403
-      if (status === 404 || status === 400 || status === 403) {
-        return merged;
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    return merged;
+  }
+
+  private async loadCredentialTypes(): Promise<Map<string, RawCredentialTypeDef>> {
+    if (this.credentialTypesCache) return this.credentialTypesCache;
+    try {
+      const raw = await requestJson<unknown>(
+        '/types/credentials.json',
+        {},
+        'Failed to load credential types',
+      );
+      const map = indexTypeDefs<RawCredentialTypeDef>(raw);
+      if (map.size > 0 || Array.isArray(raw) || (raw && typeof raw === 'object')) {
+        this.credentialTypesCache = map;
       }
-      throw err;
+      return map;
+    } catch {
+      return new Map();
     }
+  }
+
+  private async loadNodeTypes(): Promise<Map<string, RawNodeTypeDef>> {
+    if (this.nodeTypesCache) return this.nodeTypesCache;
+    try {
+      const raw = await requestJson<unknown>(
+        '/types/nodes.json',
+        {},
+        'Failed to load node types',
+      );
+      const map = indexTypeDefs<RawNodeTypeDef>(raw);
+      if (map.size > 0 || Array.isArray(raw) || (raw && typeof raw === 'object')) {
+        this.nodeTypesCache = map;
+      }
+      return map;
+    } catch {
+      return new Map();
+    }
+  }
+
+  async getCredentialAssets(): Promise<Record<string, CredentialAssetInfo>> {
+    let credentials: RawCredential[];
+    try {
+      const data = await this.request<RawCredential[]>('/credentials');
+      if (!Array.isArray(data)) return {};
+      credentials = data;
+    } catch {
+      return {};
+    }
+
+    const [credTypes, nodeTypes] = await Promise.all([
+      this.loadCredentialTypes(),
+      this.loadNodeTypes(),
+    ]);
+
+    const nodeByCredType = new Map<string, RawNodeTypeDef>();
+    for (const node of nodeTypes.values()) {
+      if (!Array.isArray(node.credentials)) continue;
+      for (const ref of node.credentials) {
+        if (typeof ref?.name === 'string' && ref.name && !nodeByCredType.has(ref.name)) {
+          nodeByCredType.set(ref.name, node);
+        }
+      }
+    }
+
+    const assets: Record<string, CredentialAssetInfo> = {};
+    for (const cred of credentials) {
+      if (!cred || typeof cred !== 'object' || !cred.id) continue;
+      const id = String(cred.id);
+      const credType = typeof cred.type === 'string' ? cred.type : '';
+      const name = typeof cred.name === 'string' && cred.name ? cred.name : id;
+      const credDef = credType ? credTypes.get(credType) : undefined;
+
+      let resolvedNode: RawNodeTypeDef | undefined;
+      if (typeof credDef?.icon === 'string' && credDef.icon.startsWith('node:')) {
+        const nodeKey = credDef.icon.slice('node:'.length).trim();
+        resolvedNode =
+          nodeTypes.get(nodeKey) ??
+          nodeTypes.get(`n8n-nodes-base.${nodeKey}`);
+      }
+      if (!resolvedNode && credType) {
+        resolvedNode = nodeByCredType.get(credType);
+      }
+
+      const credIcon = normalizeIconUrl(credDef?.iconUrl);
+      const nodeIcon = normalizeIconUrl(resolvedNode?.iconUrl);
+      const iconUrl = credIcon.iconUrl ?? nodeIcon.iconUrl;
+      const iconUrlLight = credIcon.iconUrlLight ?? nodeIcon.iconUrlLight;
+      const displayType =
+        typeof credDef?.displayName === 'string' && credDef.displayName
+          ? credDef.displayName
+          : undefined;
+
+      const category = classifyCredentialAsset({
+        credType,
+        displayType,
+        iconUrl,
+        resolvedNode,
+      });
+
+      const info: CredentialAssetInfo = {
+        id,
+        name,
+        type: credType,
+        category,
+        ...(displayType ? { displayType } : {}),
+        ...(iconUrl ? { iconUrl } : {}),
+        ...(iconUrlLight ? { iconUrlLight } : {}),
+      };
+      assets[id] = info;
+    }
+
+    return assets;
   }
 }

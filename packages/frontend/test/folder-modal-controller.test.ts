@@ -6,6 +6,7 @@ import type {
   CreateSmartGroupInput,
   ManagedFolder,
   PinnedItem,
+  ReorderFoldersInput,
   SmartGroup,
   UpdateFolderInput,
   UpdateSmartGroupInput,
@@ -17,9 +18,10 @@ import {
   type N8nHostPort,
   type PrefsPort,
 } from '../src/domain/folder-modal-controller.js';
+import { collectFolderSubtreeIds, computeReorderedSiblingIds } from '../src/domain/folder-paths.js';
 import type { WorkflowDependenciesMap } from '../src/domain/relation-graph.js';
 import type { N8nTag, WorkflowSummary } from '../src/domain/workflows.js';
-import type { ViewPreferences } from '../src/host/prefs.js';
+import { DEFAULT_PREFS, loadPrefs, type ViewPreferences } from '../src/host/prefs.js';
 
 function createHarness(opts?: {
   folders?: ManagedFolder[];
@@ -42,19 +44,15 @@ function createHarness(opts?: {
   const deps: WorkflowDependenciesMap = { ...(opts?.deps ?? {}) };
 
   let storedPrefs: ViewPreferences = {
-    expandedFolderIds: [],
-    collapsedSections: [],
-    stageMode: 'auto',
-    showArchived: false,
-    sortBy: 'updatedAt',
-    dismissedFallbackVersions: [],
+    ...DEFAULT_PREFS,
+    columnWidths: { ...DEFAULT_PREFS.columnWidths },
     ...opts?.initialPrefs,
   };
 
   const prefsStorage: PrefsPort = {
-    load: () => ({ ...storedPrefs }),
+    load: () => ({ ...storedPrefs, columnWidths: { ...storedPrefs.columnWidths } }),
     save: (next) => {
-      storedPrefs = { ...next };
+      storedPrefs = { ...next, columnWidths: { ...next.columnWidths } };
     },
   };
 
@@ -83,6 +81,18 @@ function createHarness(opts?: {
       if (idx < 0) throw new Error('Folder not found');
       folders[idx] = { ...folders[idx], ...input };
       return folders[idx];
+    }),
+    reorderFolders: vi.fn(async (input: ReorderFoldersInput) => {
+      const idx = folders.findIndex((f) => f.id === input.folderId);
+      if (idx < 0) throw new Error('Folder not found');
+      folders[idx] = { ...folders[idx], parentId: input.targetParentId };
+      input.orderedSiblingIds.forEach((id, sortOrder) => {
+        const i = folders.findIndex((f) => f.id === id);
+        if (i >= 0) folders[i] = { ...folders[i], sortOrder };
+      });
+      return [...folders].sort((a, b) =>
+        a.sortOrder !== b.sortOrder ? a.sortOrder - b.sortOrder : a.name.localeCompare(b.name),
+      );
     }),
     deleteFolder: vi.fn(async (id: string) => {
       const idx = folders.findIndex((f) => f.id === id);
@@ -230,7 +240,7 @@ function createHarness(opts?: {
     onModalOpenChange,
   });
 
-  return { controller, folderService, n8nHost, navigateTo, onModalOpenChange };
+  return { controller, folderService, n8nHost, prefsStorage, navigateTo, onModalOpenChange };
 }
 
 describe('FolderModalController', () => {
@@ -429,5 +439,723 @@ describe('FolderModalController', () => {
     expect(controller.getSnapshot().modal.kind).toBe('bulk-organizer');
     expect(await controller.bulkMove(['w1', 'w2'], 'f-core')).toBe(true);
     expect(controller.getSnapshot().modal.kind).toBe('none');
+  });
+});
+
+describe('Issue #19: dependency error surfacing', () => {
+  it('surfaces non-401/non-404 dependency errors in snapshot.error while keeping hydrated workflows/folders and loadError null', async () => {
+    const folder: ManagedFolder = {
+      id: 'f-etl',
+      name: 'ETL',
+      parentId: null,
+      sortOrder: 0,
+      createdAt: '',
+      updatedAt: '',
+    };
+    const workflow: WorkflowSummary = {
+      id: 'w1',
+      name: 'etl__orders',
+      active: true,
+      isArchived: false,
+      updatedAt: '2026-12-17T01:00:00Z',
+      tags: [],
+    };
+    const { controller, n8nHost } = createHarness({
+      folders: [folder],
+      assignments: [{ workflowId: 'w1', folderId: 'f-etl', assignedAt: '' }],
+      workflows: [workflow],
+    });
+
+    vi.mocked(n8nHost.getWorkflowDependencies).mockRejectedValueOnce(
+      Object.assign(new Error('resourceIds must contain no more than 100 elements'), {
+        status: 400,
+      }),
+    );
+
+    await controller.refreshData();
+
+    const snap = controller.getSnapshot();
+    expect(snap.loading).toBe(false);
+    expect(snap.error).toBe('resourceIds must contain no more than 100 elements');
+    expect(snap.loadError).toBeNull();
+    expect(snap.workflows.map((w) => w.id)).toEqual(['w1']);
+    expect(snap.folders.map((f) => f.id)).toEqual(['f-etl']);
+    expect(snap.assignments).toHaveLength(1);
+    expect(snap.dependenciesByWorkflow).toEqual({});
+
+    controller.dismissError();
+    expect(controller.getSnapshot().error).toBeNull();
+  });
+
+  it('preserves silent 401 loadError behavior when dependency lookup returns 401', async () => {
+    const { controller, n8nHost } = createHarness({
+      workflows: [
+        {
+          id: 'w1',
+          name: 'ops__notifier',
+          active: true,
+          isArchived: false,
+          updatedAt: '2026-12-17T01:00:00Z',
+          tags: [],
+        },
+      ],
+    });
+
+    vi.mocked(n8nHost.getWorkflowDependencies).mockRejectedValueOnce(
+      Object.assign(new Error('Unauthorized'), { status: 401 }),
+    );
+
+    await controller.refreshData();
+
+    const snap = controller.getSnapshot();
+    expect(snap.loading).toBe(false);
+    expect(snap.error).toBeNull();
+    expect(snap.loadError).toBe('n8n says that you are not signed in. Sign in again.');
+  });
+
+  it('degrades silently without setting error when dependency lookup returns 404', async () => {
+    const { controller, n8nHost } = createHarness({
+      workflows: [
+        {
+          id: 'w1',
+          name: 'ops__notifier',
+          active: true,
+          isArchived: false,
+          updatedAt: '2026-12-17T01:00:00Z',
+          tags: [],
+        },
+      ],
+    });
+
+    vi.mocked(n8nHost.getWorkflowDependencies).mockRejectedValueOnce(
+      Object.assign(new Error('Not Found'), { status: 404 }),
+    );
+
+    await controller.refreshData();
+
+    const snap = controller.getSnapshot();
+    expect(snap.loading).toBe(false);
+    expect(snap.error).toBeNull();
+    expect(snap.loadError).toBeNull();
+    expect(snap.workflows.map((w) => w.id)).toEqual(['w1']);
+    expect(snap.dependenciesByWorkflow).toEqual({});
+  });
+});
+
+describe('FolderModalController & folder-paths (#22)', () => {
+  const makeFolder = (id: string, name: string, parentId: string | null, sortOrder = 0): ManagedFolder => ({
+    id,
+    name,
+    parentId,
+    sortOrder,
+    createdAt: '',
+    updatedAt: '',
+  });
+
+  const makeWf = (id: string, name: string, isArchived = false): WorkflowSummary => ({
+    id,
+    name,
+    active: !isArchived,
+    isArchived,
+    updatedAt: '2026-12-17T01:00:00Z',
+    tags: [],
+  });
+
+  it('collectFolderSubtreeIds traverses multi-level descendants and handles cycles and missing IDs safely', () => {
+    const folders: ManagedFolder[] = [
+      makeFolder('f-root', 'Root', null),
+      makeFolder('f-child', 'Child', 'f-root'),
+      makeFolder('f-grand', 'Grandchild', 'f-child'),
+      makeFolder('f-other', 'Other', null),
+    ];
+
+    expect(Array.from(collectFolderSubtreeIds('f-root', folders)).sort()).toEqual([
+      'f-child',
+      'f-grand',
+      'f-root',
+    ]);
+    expect(Array.from(collectFolderSubtreeIds('f-child', folders)).sort()).toEqual([
+      'f-child',
+      'f-grand',
+    ]);
+    expect(Array.from(collectFolderSubtreeIds('f-missing', folders))).toEqual([]);
+
+    const cyclic: ManagedFolder[] = [
+      makeFolder('f-a', 'A', 'f-b'),
+      makeFolder('f-b', 'B', 'f-a'),
+      makeFolder('f-c', 'C', 'f-b'),
+    ];
+    expect(Array.from(collectFolderSubtreeIds('f-a', cyclic)).sort()).toEqual(['f-a', 'f-b', 'f-c']);
+  });
+
+  it('computes recursive subtreeCount respecting showArchived and rolls up visibleWorkflows and relationGraph', async () => {
+    const folders: ManagedFolder[] = [
+      makeFolder('f-root', 'Root', null, 0),
+      makeFolder('f-child', 'Child', 'f-root', 0),
+      makeFolder('f-grand', 'Grandchild', 'f-child', 0),
+      makeFolder('f-other', 'Other', null, 1),
+    ];
+    const workflows: WorkflowSummary[] = [
+      makeWf('w-root', 'etl__root'),
+      makeWf('w-child', 'etl__child'),
+      makeWf('w-grand', 'etl__grand'),
+      makeWf('w-grand-arch', 'etl__grand_archived', true),
+      makeWf('w-other', 'ops__other'),
+      makeWf('w-unassigned', 'misc__unassigned'),
+    ];
+    const assignments: WorkflowAssignment[] = [
+      { workflowId: 'w-root', folderId: 'f-root', assignedAt: '' },
+      { workflowId: 'w-child', folderId: 'f-child', assignedAt: '' },
+      { workflowId: 'w-grand', folderId: 'f-grand', assignedAt: '' },
+      { workflowId: 'w-grand-arch', folderId: 'f-grand', assignedAt: '' },
+      { workflowId: 'w-other', folderId: 'f-other', assignedAt: '' },
+    ];
+    const deps: WorkflowDependenciesMap = {
+      'w-root': { dependencies: [{ id: 'w-grand', type: 'workflowCall' }] },
+    };
+
+    const { controller } = createHarness({ folders, workflows, assignments, deps });
+    await controller.refreshData();
+
+    // Verify subtreeCount without archived workflows
+    const snap1 = controller.getSnapshot();
+    const rootNode1 = snap1.folderTree.find((n) => n.folder.id === 'f-root')!;
+    const childNode1 = rootNode1.children[0]!;
+    const grandNode1 = childNode1.children[0]!;
+    expect(rootNode1.directCount).toBe(1);
+    expect(rootNode1.subtreeCount).toBe(3);
+    expect(childNode1.directCount).toBe(1);
+    expect(childNode1.subtreeCount).toBe(2);
+    expect(grandNode1.directCount).toBe(1);
+    expect(grandNode1.subtreeCount).toBe(1);
+
+    // Selecting Root rolls up Root -> Child -> Grandchild workflows and scopes relationGraph to subtree
+    controller.setActiveView({ kind: 'folder', folderId: 'f-root' });
+    const rootView = controller.getSnapshot();
+    expect(rootView.visibleWorkflows.map((w) => w.id).sort()).toEqual(['w-child', 'w-grand', 'w-root']);
+    expect(rootView.relationGraph.hasWorkflowRelations).toBe(true);
+    expect(rootView.relationGraph.nodes.find((n) => n.id === 'w-root')?.inScope).toBe(true);
+    expect(rootView.relationGraph.nodes.find((n) => n.id === 'w-grand')?.inScope).toBe(true);
+
+    // Selecting Child scopes only to Child + Grandchild
+    controller.setActiveView({ kind: 'folder', folderId: 'f-child' });
+    expect(
+      controller
+        .getSnapshot()
+        .visibleWorkflows.map((w) => w.id)
+        .sort(),
+    ).toEqual(['w-child', 'w-grand']);
+
+    // Toggling showArchived updates subtreeCount and visibleWorkflows
+    controller.toggleShowArchived();
+    const snap2 = controller.getSnapshot();
+    const rootNode2 = snap2.folderTree.find((n) => n.folder.id === 'f-root')!;
+    expect(rootNode2.subtreeCount).toBe(4);
+    expect(snap2.visibleWorkflows.map((w) => w.id).sort()).toEqual([
+      'w-child',
+      'w-grand',
+      'w-grand-arch',
+    ]);
+  });
+
+  it('assigns createWorkflow to active parent folder while duplicateWorkflow preserves source folder', async () => {
+    const folders: ManagedFolder[] = [
+      makeFolder('f-root', 'Root', null, 0),
+      makeFolder('f-child', 'Child', 'f-root', 0),
+      makeFolder('f-grand', 'Grandchild', 'f-child', 0),
+    ];
+    const workflows: WorkflowSummary[] = [
+      makeWf('w-child', 'etl__child'),
+      makeWf('w-grand', 'etl__grand'),
+      makeWf('w-unassigned', 'misc__unassigned'),
+    ];
+    const assignments: WorkflowAssignment[] = [
+      { workflowId: 'w-child', folderId: 'f-child', assignedAt: '' },
+      { workflowId: 'w-grand', folderId: 'f-grand', assignedAt: '' },
+    ];
+
+    const { controller, folderService } = createHarness({ folders, workflows, assignments });
+    await controller.refreshData();
+
+    // Viewing parent folder: createWorkflow assigns to active parent folder
+    controller.setActiveView({ kind: 'folder', folderId: 'f-root' });
+    await controller.createWorkflow();
+    expect(folderService.assignWorkflow).toHaveBeenLastCalledWith(expect.any(String), 'f-root');
+
+    // Viewing parent folder: duplicateWorkflow of grandchild workflow preserves grandchild folder
+    await controller.duplicateWorkflow('w-grand');
+    const dupGrand = controller.getSnapshot().workflows.find((w) => w.name === 'etl__grand Copy')!;
+    expect(controller.getSnapshot().assignmentsByWorkflow.get(dupGrand.id)).toBe('f-grand');
+
+    // Viewing parent folder: duplicateWorkflow of unassigned workflow falls back to active folder
+    await controller.duplicateWorkflow('w-unassigned');
+    const dupUnassignedInParent = controller
+      .getSnapshot()
+      .workflows.find((w) => w.name === 'misc__unassigned Copy')!;
+    expect(controller.getSnapshot().assignmentsByWorkflow.get(dupUnassignedInParent.id)).toBe('f-root');
+
+    // Viewing All Workflows: duplicateWorkflow preserves source child folder, and keeps unassigned unassigned
+    controller.setActiveView({ kind: 'all' });
+    await controller.duplicateWorkflow('w-child');
+    const dupChild = controller.getSnapshot().workflows.find((w) => w.name === 'etl__child Copy')!;
+    expect(controller.getSnapshot().assignmentsByWorkflow.get(dupChild.id)).toBe('f-child');
+
+    const assignCallsBefore = vi.mocked(folderService.assignWorkflow).mock.calls.length;
+    await controller.duplicateWorkflow('w-unassigned');
+    expect(vi.mocked(folderService.assignWorkflow).mock.calls.length).toBe(assignCallsBefore);
+  });
+});
+
+describe('FolderModalController resize preferences (#21)', () => {
+  it('defensively normalizes legacy partial preferences from prefsStorage.load()', () => {
+    const legacyLoad = vi.fn(
+      () =>
+        ({
+          expandedFolderIds: ['f-1'],
+          collapsedSections: [],
+          stageMode: 'auto',
+          showArchived: false,
+          sortBy: 'updatedAt',
+          dismissedFallbackVersions: [],
+        }) as unknown as ViewPreferences,
+    );
+    const save = vi.fn();
+    const { folderService, n8nHost } = createHarness();
+
+    const controller = new FolderModalController({
+      folderService,
+      n8nHost,
+      prefsStorage: { load: legacyLoad, save },
+    });
+
+    expect(controller.getSnapshot().prefs.sidebarWidth).toBe(262);
+    expect(controller.getSnapshot().prefs.columnWidths).toEqual({});
+    expect(controller.getSnapshot().prefs.expandedFolderIds).toEqual(['f-1']);
+  });
+
+  it('clamps and persists sidebarWidth via setSidebarWidth/resetSidebarWidth without calling FolderServicePort', () => {
+    const { controller, folderService, prefsStorage } = createHarness();
+    const saveSpy = vi.spyOn(prefsStorage, 'save');
+    const listener = vi.fn();
+    controller.subscribe(listener);
+
+    controller.setSidebarWidth(120);
+    expect(controller.getSnapshot().prefs.sidebarWidth).toBe(200);
+    expect(saveSpy).toHaveBeenLastCalledWith(expect.objectContaining({ sidebarWidth: 200 }));
+
+    controller.setSidebarWidth(540.4);
+    expect(controller.getSnapshot().prefs.sidebarWidth).toBe(480);
+
+    controller.setSidebarWidth(332.6);
+    expect(controller.getSnapshot().prefs.sidebarWidth).toBe(333);
+
+    controller.resetSidebarWidth();
+    expect(controller.getSnapshot().prefs.sidebarWidth).toBe(262);
+    expect(saveSpy).toHaveBeenLastCalledWith(expect.objectContaining({ sidebarWidth: 262 }));
+    expect(listener).toHaveBeenCalledTimes(4);
+
+    for (const fn of Object.values(folderService)) {
+      expect(fn).not.toHaveBeenCalled();
+    }
+  });
+
+  it('clamps and persists columnWidths via setColumnWidth/resetColumnWidth without calling FolderServicePort', () => {
+    const { controller, folderService, prefsStorage } = createHarness();
+    const saveSpy = vi.spyOn(prefsStorage, 'save');
+
+    controller.setColumnWidth('workflow', 90);
+    expect(controller.getSnapshot().prefs.columnWidths).toEqual({ workflow: 150 });
+
+    controller.setColumnWidth('tags', 240.6);
+    expect(controller.getSnapshot().prefs.columnWidths).toEqual({ workflow: 150, tags: 241 });
+
+    controller.setColumnWidth('actions', 500);
+    expect(controller.getSnapshot().prefs.columnWidths).toEqual({
+      workflow: 150,
+      tags: 241,
+      actions: 240,
+    });
+    expect(saveSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        columnWidths: { workflow: 150, tags: 241, actions: 240 },
+      }),
+    );
+
+    controller.resetColumnWidth('tags');
+    expect(controller.getSnapshot().prefs.columnWidths).toEqual({
+      workflow: 150,
+      actions: 240,
+    });
+    expect('tags' in controller.getSnapshot().prefs.columnWidths).toBe(false);
+
+    for (const fn of Object.values(folderService)) {
+      expect(fn).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('#20 workflow row actions, MCP access, and archive-gated delete', () => {
+  it('hydrates mcpEnabled only when modalOpen is true to preserve Command Hub /settings invariant', async () => {
+    const { controller, n8nHost } = createHarness({
+      workflows: [
+        {
+          id: 'w1',
+          name: 'etl__orders',
+          active: true,
+          isArchived: false,
+          updatedAt: '2026-12-17T01:00:00Z',
+          tags: [],
+        },
+      ],
+    });
+    const getMcpEnabled = vi.fn(async () => true);
+    n8nHost.getMcpEnabled = getMcpEnabled;
+
+    // Background refresh (e.g. from Command Hub) must NOT query /rest/settings
+    await controller.refreshData();
+    expect(getMcpEnabled).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().mcpEnabled).toBe(false);
+
+    // Opening the Folder Modal hydrates mcpEnabled
+    controller.openHub();
+    await controller.refreshData();
+    expect(getMcpEnabled).toHaveBeenCalled();
+    expect(controller.getSnapshot().mcpEnabled).toBe(true);
+  });
+
+  it('refuses requestDeleteWorkflow and deleteWorkflow for non-archived workflows and deletes archived ones', async () => {
+    const activeWf: WorkflowSummary = {
+      id: 'w-active',
+      name: 'etl__active',
+      active: true,
+      isArchived: false,
+      updatedAt: '2026-12-17T01:00:00Z',
+      tags: [],
+    };
+    const archivedWf: WorkflowSummary = {
+      id: 'w-arch',
+      name: 'etl__old',
+      active: false,
+      isArchived: true,
+      updatedAt: '2026-12-17T01:00:00Z',
+      tags: [],
+    };
+    const { controller, folderService, n8nHost } = createHarness({
+      workflows: [activeWf, archivedWf],
+      assignments: [{ workflowId: 'w-arch', folderId: 'f1', assignedAt: '' }],
+    });
+    controller.openHub();
+    await controller.refreshData();
+
+    controller.setOpenWorkflowMenuId('w-active');
+    controller.requestDeleteWorkflow(activeWf);
+    expect(controller.getSnapshot().modal.kind).toBe('none');
+    expect(controller.getSnapshot().openWorkflowMenuId).toBeNull();
+    expect(controller.getSnapshot().error).toBe('Only archived workflows can be deleted');
+
+    expect(await controller.deleteWorkflow(activeWf)).toBe(false);
+    expect(n8nHost.deleteWorkflow).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().error).toBe('Only archived workflows can be deleted');
+
+    // Archived workflow opens confirmation modal and stays open on failure
+    controller.requestDeleteWorkflow(archivedWf);
+    expect(controller.getSnapshot().modal).toEqual({ kind: 'delete-workflow', workflow: archivedWf });
+    vi.mocked(n8nHost.deleteWorkflow).mockRejectedValueOnce(new Error('Delete blocked'));
+    expect(await controller.deleteWorkflow(archivedWf)).toBe(false);
+    expect(controller.getSnapshot().modal.kind).toBe('delete-workflow');
+    expect(controller.getSnapshot().error).toBe('Delete blocked');
+
+    // Retry succeeds, deletes workflow + assignment, closes modal
+    expect(await controller.deleteWorkflow(archivedWf)).toBe(true);
+    expect(n8nHost.deleteWorkflow).toHaveBeenCalledWith(archivedWf);
+    expect(folderService.deleteAssignment).toHaveBeenCalledWith('w-arch');
+    expect(controller.getSnapshot().modal.kind).toBe('none');
+    expect(controller.getSnapshot().workflows.map((w) => w.id)).toEqual(['w-active']);
+  });
+
+  it('toggles MCP access and preserves checksum', async () => {
+    const wf: WorkflowSummary = {
+      id: 'w1',
+      name: 'etl__orders',
+      active: true,
+      isArchived: false,
+      availableInMCP: false,
+      checksum: 'chk-1',
+      updatedAt: '2026-12-17T01:00:00Z',
+      tags: [],
+    };
+    const { controller, n8nHost } = createHarness({ workflows: [wf] });
+    const setMcp = vi.fn(async (_id: string, next: boolean) => {
+      wf.availableInMCP = next;
+    });
+    n8nHost.setWorkflowMcpAccess = setMcp;
+
+    controller.openHub();
+    await controller.refreshData();
+
+    controller.setOpenWorkflowMenuId('w1');
+    expect(await controller.toggleMcpAccess(wf)).toBe(true);
+    expect(setMcp).toHaveBeenCalledWith('w1', true, 'chk-1');
+    expect(controller.getSnapshot().openWorkflowMenuId).toBeNull();
+    expect(controller.getSnapshot().workflows[0]?.availableInMCP).toBe(true);
+  });
+
+  it('handleEscapeKey closes modal, then openWorkflowMenuId, then modalOpen', async () => {
+    const { controller } = createHarness();
+    controller.openHub();
+    await controller.refreshData();
+
+    controller.openBulkOrganizer();
+    expect(controller.handleEscapeKey()).toBe(true);
+    expect(controller.getSnapshot().modal.kind).toBe('none');
+    expect(controller.getSnapshot().modalOpen).toBe(true);
+
+    controller.setOpenWorkflowMenuId('w1');
+    expect(controller.handleEscapeKey()).toBe(true);
+    expect(controller.getSnapshot().openWorkflowMenuId).toBeNull();
+    expect(controller.getSnapshot().modalOpen).toBe(true);
+
+    expect(controller.handleEscapeKey()).toBe(true);
+    expect(controller.getSnapshot().modalOpen).toBe(false);
+
+    expect(controller.handleEscapeKey()).toBe(false);
+  });
+
+  it('openWorkflowInNewTab keeps modal open and focusWorkflowOnMap switches list mode to split', async () => {
+    const { folderService, n8nHost } = createHarness({
+      workflows: [
+        {
+          id: 'w 1',
+          name: 'etl__orders',
+          active: false,
+          isArchived: false,
+          updatedAt: '2026-12-17T01:00:00Z',
+          tags: [],
+        },
+      ],
+    });
+    const openInNewTab = vi.fn();
+    let prefs = loadPrefs();
+    const controller = new FolderModalController({
+      folderService,
+      n8nHost,
+      prefsStorage: {
+        load: () => ({ ...prefs }),
+        save: (next) => {
+          prefs = { ...next };
+        },
+      },
+      openInNewTab,
+    });
+
+    controller.openHub();
+    await controller.refreshData();
+    expect(controller.getSnapshot().resolvedStageMode).toBe('list');
+
+    controller.setOpenWorkflowMenuId('w 1');
+    controller.openWorkflowInNewTab('w 1');
+    expect(openInNewTab).toHaveBeenCalledWith('/workflow/w%201');
+    expect(controller.getSnapshot().openWorkflowMenuId).toBeNull();
+    expect(controller.getSnapshot().modalOpen).toBe(true);
+
+    controller.setOpenWorkflowMenuId('w 1');
+    controller.focusWorkflowOnMap('w 1');
+    expect(controller.getSnapshot().selectedNodeId).toBe('w 1');
+    expect(controller.getSnapshot().openWorkflowMenuId).toBeNull();
+    expect(controller.getSnapshot().prefs.stageMode).toBe('split');
+    expect(controller.getSnapshot().resolvedStageMode).toBe('split');
+  });
+});
+
+describe('#23 credential asset hydration, persisted toggles, and resource breakdown', () => {
+  it('hydrates credentialsById only when modalOpen is true, degrades gracefully on error, and keeps Auto in list mode without workflow edges', async () => {
+    const { controller, n8nHost } = createHarness({
+      workflows: [
+        {
+          id: 'w1',
+          name: 'etl__orders',
+          active: true,
+          isArchived: false,
+          updatedAt: '2026-12-17T01:00:00Z',
+          tags: [],
+        },
+      ],
+      deps: {
+        w1: {
+          dependencies: [
+            { id: 'dt-1', name: 'orders', type: 'dataTableId' },
+            { id: 'c-db', name: 'Orders DB', type: 'credentialId' },
+            { id: 'c-sys', name: 'Ops Slack', type: 'credentialId' },
+            { id: 'c-raw', name: 'Header Auth', type: 'credentialId' },
+          ],
+        },
+      },
+    });
+    const getCredentialAssets = vi.fn(async () => ({
+      'c-db': {
+        id: 'c-db',
+        name: 'Orders DB',
+        type: 'postgres',
+        category: 'database' as const,
+        displayType: 'Postgres',
+        iconUrl: '/icons/postgres.svg',
+      },
+      'c-sys': {
+        id: 'c-sys',
+        name: 'Ops Slack',
+        type: 'slackApi',
+        category: 'external-system' as const,
+        displayType: 'Slack API',
+        iconUrl: '/icons/slack.svg',
+      },
+      'c-raw': {
+        id: 'c-raw',
+        name: 'Header Auth',
+        type: 'httpHeaderAuth',
+        category: 'credential' as const,
+      },
+    }));
+    n8nHost.getCredentialAssets = getCredentialAssets;
+
+    // Background refresh (Command Hub) must NOT query credential assets
+    await controller.refreshData();
+    expect(getCredentialAssets).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().credentialsById).toEqual({});
+
+    // Modal open hydrates credentialsById and scopeResourceCounts breakdown
+    controller.openHub();
+    await controller.refreshData();
+    expect(getCredentialAssets).toHaveBeenCalled();
+    expect(controller.getSnapshot().credentialsById['c-db']?.category).toBe('database');
+    expect(controller.getSnapshot().scopeResourceCounts).toEqual({
+      dataTables: 1,
+      credentials: 3,
+      databases: 1,
+      externalSystems: 1,
+    });
+    // Auto mode stays in list mode when only DB/system/data-table edges exist
+    expect(controller.getSnapshot().resolvedStageMode).toBe('list');
+
+    // Graceful degradation when getCredentialAssets rejects
+    getCredentialAssets.mockRejectedValueOnce(new Error('403 Forbidden'));
+    await controller.refreshData();
+    expect(controller.getSnapshot().error).toBeNull();
+    expect(controller.getSnapshot().loadError).toBeNull();
+    expect(controller.getSnapshot().credentialsById).toEqual({});
+  });
+
+  it('persists showDataTables and showCredentials in ViewPreferences defaulting to false', () => {
+    const { controller, prefsStorage } = createHarness();
+    const saveSpy = vi.spyOn(prefsStorage, 'save');
+
+    expect(controller.getSnapshot().showDataTables).toBe(false);
+    expect(controller.getSnapshot().showCredentials).toBe(false);
+    expect(controller.getSnapshot().prefs.showDataTables).toBe(false);
+    expect(controller.getSnapshot().prefs.showCredentials).toBe(false);
+
+    controller.toggleDataTables();
+    expect(controller.getSnapshot().showDataTables).toBe(true);
+    expect(controller.getSnapshot().prefs.showDataTables).toBe(true);
+    expect(saveSpy).toHaveBeenLastCalledWith(expect.objectContaining({ showDataTables: true }));
+
+    controller.toggleCredentials();
+    expect(controller.getSnapshot().showCredentials).toBe(true);
+    expect(controller.getSnapshot().prefs.showCredentials).toBe(true);
+    expect(saveSpy).toHaveBeenLastCalledWith(expect.objectContaining({ showCredentials: true }));
+  });
+});
+
+describe('#24 shared drag-and-drop Managed Folder reordering and reparenting', () => {
+  const makeFolder = (id: string, name: string, parentId: string | null, sortOrder: number): ManagedFolder => ({
+    id,
+    name,
+    parentId,
+    sortOrder,
+    createdAt: '',
+    updatedAt: '',
+  });
+
+  it('computeReorderedSiblingIds avoids off-by-one shifts on same-parent reorders and handles reparenting', () => {
+    const folders: ManagedFolder[] = [
+      makeFolder('f1', 'Alpha', null, 0),
+      makeFolder('f2', 'Beta', null, 1),
+      makeFolder('f3', 'Gamma', null, 2),
+      makeFolder('f4', 'Nested', 'f1', 0),
+    ];
+
+    // Move f1 forward after f2 -> ['f2', 'f1', 'f3'] (no off-by-one!)
+    expect(
+      computeReorderedSiblingIds(folders, 'f1', null, { position: 'after', anchorFolderId: 'f2' }),
+    ).toEqual(['f2', 'f1', 'f3']);
+
+    // Move f3 backward before f2 -> ['f1', 'f3', 'f2']
+    expect(
+      computeReorderedSiblingIds(folders, 'f3', null, { position: 'before', anchorFolderId: 'f2' }),
+    ).toEqual(['f1', 'f3', 'f2']);
+
+    // Move f1 before f3 -> ['f2', 'f1', 'f3']
+    expect(
+      computeReorderedSiblingIds(folders, 'f1', null, { position: 'before', anchorFolderId: 'f3' }),
+    ).toEqual(['f2', 'f1', 'f3']);
+
+    // Reparent f3 into f1 at end -> ['f4', 'f3']
+    expect(computeReorderedSiblingIds(folders, 'f3', 'f1', { position: 'end' })).toEqual([
+      'f4',
+      'f3',
+    ]);
+
+    // Reparent f4 to root before f1 -> ['f4', 'f1', 'f2', 'f3']
+    expect(
+      computeReorderedSiblingIds(folders, 'f4', null, { position: 'before', anchorFolderId: 'f1' }),
+    ).toEqual(['f4', 'f1', 'f2', 'f3']);
+  });
+
+  it('reorderFolder updates folderTree order, auto-expands targetParentId, and surfaces errors without corrupting state', async () => {
+    const folders: ManagedFolder[] = [
+      makeFolder('f1', 'Alpha', null, 0),
+      makeFolder('f2', 'Beta', null, 1),
+      makeFolder('f3', 'Gamma', null, 2),
+    ];
+    const { controller, folderService } = createHarness({ folders });
+    await controller.refreshData();
+
+    expect(controller.getSnapshot().folderTree.map((n) => n.folder.id)).toEqual([
+      'f1',
+      'f2',
+      'f3',
+    ]);
+
+    // Reorder root siblings: f3 first
+    const ordered = computeReorderedSiblingIds(controller.getSnapshot().folders, 'f3', null, {
+      position: 'before',
+      anchorFolderId: 'f1',
+    });
+    expect(await controller.reorderFolder('f3', null, ordered)).toBe(true);
+    expect(folderService.reorderFolders).toHaveBeenCalledWith({
+      folderId: 'f3',
+      targetParentId: null,
+      orderedSiblingIds: ['f3', 'f1', 'f2'],
+    });
+    expect(controller.getSnapshot().folderTree.map((n) => n.folder.id)).toEqual([
+      'f3',
+      'f1',
+      'f2',
+    ]);
+
+    // Reparent f2 into f1 -> auto-expands f1
+    const nestedOrder = computeReorderedSiblingIds(controller.getSnapshot().folders, 'f2', 'f1', {
+      position: 'end',
+    });
+    expect(await controller.reorderFolder('f2', 'f1', nestedOrder)).toBe(true);
+    expect(controller.getSnapshot().prefs.expandedFolderIds).toContain('f1');
+    const f1Node = controller.getSnapshot().folderTree.find((n) => n.folder.id === 'f1')!;
+    expect(f1Node.children.map((c) => c.folder.id)).toEqual(['f2']);
+
+    // Error on rejection surfaces in snapshot.error and preserves previous folders
+    const beforeFolders = controller.getSnapshot().folders;
+    vi.mocked(folderService.reorderFolders).mockRejectedValueOnce(new Error('Cycle detected'));
+    expect(await controller.reorderFolder('f1', 'f2', ['f1'])).toBe(false);
+    expect(controller.getSnapshot().error).toBe('Cycle detected');
+    expect(controller.getSnapshot().folders).toEqual(beforeFolders);
   });
 });

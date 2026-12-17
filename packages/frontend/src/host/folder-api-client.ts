@@ -7,6 +7,7 @@ import type {
   ManagedFolder,
   PinnedItem,
   ReconcileResult,
+  ReorderFoldersInput,
   SmartGroup,
   UpdateFolderInput,
   UpdateSmartGroupInput,
@@ -35,6 +36,13 @@ export class FolderApiClient implements FolderServicePort {
 
   updateFolder(id: string, input: UpdateFolderInput): Promise<ManagedFolder> {
     return this.request<ManagedFolder>(`/folders/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  }
+
+  reorderFolders(input: ReorderFoldersInput): Promise<ManagedFolder[]> {
+    return this.request<ManagedFolder[]>('/folders/reorder', {
       method: 'PATCH',
       body: JSON.stringify(input),
     });

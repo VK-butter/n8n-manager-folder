@@ -1,10 +1,12 @@
 import { useState } from 'preact/hooks';
 import {
+  FOLDER_DRAG_MIME,
   WORKFLOW_DRAG_MIME,
   type FolderModalController,
   type FolderModalSnapshot,
   type TreeNode,
 } from '../domain/folder-modal-controller.js';
+import { computeReorderedSiblingIds } from '../domain/folder-paths.js';
 import {
   ActopusMark,
   ChevronDown,
@@ -43,6 +45,12 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+  const [draggingFolderId, setDraggingFolderId] = useState<string | null>(null);
+  const [folderDropTarget, setFolderDropTarget] = useState<
+    | { kind: 'row'; folderId: string; position: 'before' | 'after' | 'into' }
+    | { kind: 'root' }
+    | null
+  >(null);
 
   const expanded = new Set(snapshot.prefs.expandedFolderIds);
   const collapsedSections = new Set(snapshot.prefs.collapsedSections);
@@ -69,12 +77,77 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
     }
   };
 
-  const handleDrop = async (e: DragEvent, targetFolderId: string | null) => {
+  const hasDragType = (e: DragEvent, mime: string): boolean => {
+    const types = e.dataTransfer?.types;
+    return types ? Array.from(types).includes(mime) : false;
+  };
+
+  const isFolderDragEvent = (e: DragEvent): boolean =>
+    draggingFolderId !== null || hasDragType(e, FOLDER_DRAG_MIME);
+
+  const getFolderRowDropPosition = (
+    e: DragEvent,
+    rowEl: HTMLElement,
+  ): 'before' | 'after' | 'into' => {
+    const rect = rowEl.getBoundingClientRect();
+    if (rect.height <= 0) return 'into';
+    const ratio = (e.clientY - rect.top) / rect.height;
+    if (ratio < 0.25) return 'before';
+    if (ratio > 0.75) return 'after';
+    return 'into';
+  };
+
+  const handleWorkflowDrop = async (e: DragEvent, targetFolderId: string | null) => {
     e.preventDefault();
     setDropTargetKey(null);
+    if (isFolderDragEvent(e)) return;
     const wfId = e.dataTransfer?.getData(WORKFLOW_DRAG_MIME);
     if (wfId) {
       await controller.assignWorkflow(wfId, targetFolderId);
+    }
+  };
+
+  const handleFolderRowDrop = async (e: DragEvent, targetNode: TreeNode) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rowEl = e.currentTarget as HTMLElement;
+    const fallbackPos =
+      folderDropTarget?.kind === 'row' && folderDropTarget.folderId === targetNode.folder.id
+        ? folderDropTarget.position
+        : 'into';
+    const rect = rowEl.getBoundingClientRect();
+    const position = rect.height > 0 ? getFolderRowDropPosition(e, rowEl) : fallbackPos;
+    const draggedId = e.dataTransfer?.getData(FOLDER_DRAG_MIME) || draggingFolderId;
+    const wfId = e.dataTransfer?.getData(WORKFLOW_DRAG_MIME);
+
+    setDraggingFolderId(null);
+    setFolderDropTarget(null);
+    setDropTargetKey(null);
+
+    if (wfId) {
+      await controller.assignWorkflow(wfId, targetNode.folder.id);
+      return;
+    }
+
+    if (!draggedId || draggedId === targetNode.folder.id) return;
+
+    if (position === 'into') {
+      const orderedSiblingIds = computeReorderedSiblingIds(
+        snapshot.folders,
+        draggedId,
+        targetNode.folder.id,
+        { position: 'end' },
+      );
+      await controller.reorderFolder(draggedId, targetNode.folder.id, orderedSiblingIds);
+    } else {
+      const orderedSiblingIds = computeReorderedSiblingIds(
+        snapshot.folders,
+        draggedId,
+        targetNode.folder.parentId,
+        { position, anchorFolderId: targetNode.folder.id },
+      );
+      await controller.reorderFolder(draggedId, targetNode.folder.parentId, orderedSiblingIds);
     }
   };
 
@@ -85,6 +158,16 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
     const branchHasActive = isActive || hasActiveDescendant(node, activeFolderId);
     const isPinned = snapshot.pinnedFolderIds.has(node.folder.id);
     const dropKey = `folder:${node.folder.id}`;
+    const isFolderRowDrop =
+      folderDropTarget?.kind === 'row' && folderDropTarget.folderId === node.folder.id;
+    const dropClass =
+      dropTargetKey === dropKey || (isFolderRowDrop && folderDropTarget.position === 'into')
+        ? 'is-drop-target'
+        : isFolderRowDrop && folderDropTarget.position === 'before'
+          ? 'is-drop-before'
+          : isFolderRowDrop && folderDropTarget.position === 'after'
+            ? 'is-drop-after'
+            : '';
 
     return (
       <div
@@ -113,39 +196,79 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
           </div>
         ) : (
           <div
-            class={`fm-tree-row ${isActive ? 'is-active' : ''} ${
-              dropTargetKey === dropKey ? 'is-drop-target' : ''
-            }`}
+            class={`fm-tree-row ${isActive ? 'is-active' : ''} ${dropClass}`}
             data-testid={`fm-folder-item-${node.folder.name}`}
+            draggable
             onClick={() => controller.setActiveView({ kind: 'folder', folderId: node.folder.id })}
+            onDragStart={(e) => {
+              e.stopPropagation();
+              setDraggingFolderId(node.folder.id);
+              setDropTargetKey(null);
+              e.dataTransfer?.setData(FOLDER_DRAG_MIME, node.folder.id);
+              if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+            }}
+            onDragEnd={() => {
+              setDraggingFolderId(null);
+              setFolderDropTarget(null);
+              setDropTargetKey(null);
+            }}
             onDragOver={(e) => {
+              if (isFolderDragEvent(e)) {
+                if (draggingFolderId === node.folder.id) {
+                  if (
+                    folderDropTarget?.kind === 'row' &&
+                    folderDropTarget.folderId === node.folder.id
+                  ) {
+                    setFolderDropTarget(null);
+                  }
+                  return;
+                }
+                e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                const position = getFolderRowDropPosition(e, e.currentTarget as HTMLElement);
+                setDropTargetKey(null);
+                setFolderDropTarget({ kind: 'row', folderId: node.folder.id, position });
+                return;
+              }
               e.preventDefault();
+              if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+              setFolderDropTarget(null);
               setDropTargetKey(dropKey);
             }}
-            onDragLeave={() => setDropTargetKey(null)}
-            onDrop={(e) => void handleDrop(e, node.folder.id)}
+            onDragLeave={(e) => {
+              const current = e.currentTarget as HTMLElement;
+              const related = e.relatedTarget as Node | null;
+              if (related && current.contains(related)) return;
+              setDropTargetKey((prev) => (prev === dropKey ? null : prev));
+              setFolderDropTarget((prev) =>
+                prev?.kind === 'row' && prev.folderId === node.folder.id ? null : prev,
+              );
+            }}
+            onDrop={(e) => void handleFolderRowDrop(e, node)}
           >
-            {hasKids && (
-              <button
-                type="button"
-                class="fm-icon-btn"
-                style={{ minWidth: '18px', height: '18px' }}
-                aria-label={isExpanded ? `Collapse ${node.folder.name}` : `Expand ${node.folder.name}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  controller.toggleExpand(node.folder.id);
-                }}
-              >
-                {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-              </button>
-            )}
+            <span class="fm-tree-chevron-slot">
+              {hasKids && (
+                <button
+                  type="button"
+                  class="fm-icon-btn"
+                  style={{ minWidth: '18px', width: '18px', height: '18px', padding: 0 }}
+                  aria-label={isExpanded ? `Collapse ${node.folder.name}` : `Expand ${node.folder.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    controller.toggleExpand(node.folder.id);
+                  }}
+                >
+                  {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                </button>
+              )}
+            </span>
             <span class="fm-row-icon">
               {isActive || isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}
             </span>
             <span class="fm-row-label" title={node.folder.name}>
               {node.folder.name}
             </span>
-            <span class="fm-count-badge">{node.directCount}</span>
+            <span class="fm-count-badge">{node.subtreeCount}</span>
             <div class="fm-row-actions" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
@@ -242,6 +365,41 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
       </div>
 
       <div class="fm-sidebar-scroll">
+        <div class="fm-nav-static" data-testid="fm-static-nav">
+          <div
+            class={`fm-tree-row ${snapshot.activeView.kind === 'all' ? 'is-active' : ''}`}
+            data-testid="fm-view-all"
+            onClick={() => controller.setActiveView({ kind: 'all' })}
+          >
+            <span class="fm-row-icon">
+              <Layers size={14} />
+            </span>
+            <span class="fm-row-label">All Workflows</span>
+            <span class="fm-count-badge">{snapshot.allVisibleWorkflowCount}</span>
+          </div>
+
+          <div
+            class={`fm-tree-row ${snapshot.activeView.kind === 'unassigned' ? 'is-active' : ''} ${
+              dropTargetKey === 'unassigned' ? 'is-drop-target' : ''
+            }`}
+            data-testid="fm-view-unassigned"
+            onClick={() => controller.setActiveView({ kind: 'unassigned' })}
+            onDragOver={(e) => {
+              if (isFolderDragEvent(e)) return;
+              e.preventDefault();
+              setDropTargetKey('unassigned');
+            }}
+            onDragLeave={() => setDropTargetKey((prev) => (prev === 'unassigned' ? null : prev))}
+            onDrop={(e) => void handleWorkflowDrop(e, null)}
+          >
+            <span class="fm-row-icon">
+              <Inbox size={14} />
+            </span>
+            <span class="fm-row-label">Unassigned</span>
+            <span class="fm-count-badge">{snapshot.unassignedCount}</span>
+          </div>
+        </div>
+
         {/* Section 1: Pinned Items */}
         <section class={`fm-nav-group ${collapsedSections.has('pinned') ? 'is-collapsed' : ''}`}>
           <div class="fm-group-header">
@@ -357,38 +515,6 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
           </div>
 
           <div class="fm-group-items">
-            <div
-              class={`fm-tree-row ${snapshot.activeView.kind === 'all' ? 'is-active' : ''}`}
-              data-testid="fm-view-all"
-              onClick={() => controller.setActiveView({ kind: 'all' })}
-            >
-              <span class="fm-row-icon">
-                <Layers size={14} />
-              </span>
-              <span class="fm-row-label">All Workflows</span>
-              <span class="fm-count-badge">{snapshot.allVisibleWorkflowCount}</span>
-            </div>
-
-            <div
-              class={`fm-tree-row ${snapshot.activeView.kind === 'unassigned' ? 'is-active' : ''} ${
-                dropTargetKey === 'unassigned' ? 'is-drop-target' : ''
-              }`}
-              data-testid="fm-view-unassigned"
-              onClick={() => controller.setActiveView({ kind: 'unassigned' })}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDropTargetKey('unassigned');
-              }}
-              onDragLeave={() => setDropTargetKey(null)}
-              onDrop={(e) => void handleDrop(e, null)}
-            >
-              <span class="fm-row-icon">
-                <Inbox size={14} />
-              </span>
-              <span class="fm-row-label">Unassigned</span>
-              <span class="fm-count-badge">{snapshot.unassignedCount}</span>
-            </div>
-
             {creatingParentId === null && (
               <div class="fm-inline-form">
                 <input
@@ -415,6 +541,43 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
             )}
 
             {snapshot.folderTree.map((node) => renderNode(node))}
+
+            <div
+              class={`fm-root-dropzone ${draggingFolderId !== null ? 'is-visible' : ''} ${
+                folderDropTarget?.kind === 'root' ? 'is-drop-target' : ''
+              }`}
+              data-testid="fm-folder-root-dropzone"
+              onDragOver={(e) => {
+                if (!isFolderDragEvent(e)) return;
+                e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                setDropTargetKey(null);
+                setFolderDropTarget({ kind: 'root' });
+              }}
+              onDragLeave={(e) => {
+                const current = e.currentTarget as HTMLElement;
+                const related = e.relatedTarget as Node | null;
+                if (related && current.contains(related)) return;
+                setFolderDropTarget((prev) => (prev?.kind === 'root' ? null : prev));
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const draggedId = e.dataTransfer?.getData(FOLDER_DRAG_MIME) || draggingFolderId;
+                setDraggingFolderId(null);
+                setFolderDropTarget(null);
+                setDropTargetKey(null);
+                if (!draggedId) return;
+                const orderedSiblingIds = computeReorderedSiblingIds(
+                  snapshot.folders,
+                  draggedId,
+                  null,
+                  { position: 'end' },
+                );
+                void controller.reorderFolder(draggedId, null, orderedSiblingIds);
+              }}
+            >
+              Drop folder here to move to root
+            </div>
           </div>
         </section>
 

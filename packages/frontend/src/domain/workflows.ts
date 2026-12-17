@@ -11,6 +11,7 @@ export interface WorkflowSummary {
   versionId?: string;
   activeVersionId?: string | null;
   timezone?: string; // undefined when missing or "DEFAULT"
+  availableInMCP?: boolean;
   checksum?: string;
   updatedAt: string;
   createdAt?: string;
