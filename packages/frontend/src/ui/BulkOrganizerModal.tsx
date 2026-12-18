@@ -1,11 +1,11 @@
 import { Dialog } from './layers.js';
 import { useState } from 'preact/hooks';
-import type { FolderModalController, FolderModalSnapshot } from '../domain/folder-modal-controller.js';
+import type { CommandHubController, CommandHubSnapshot } from '../domain/command-hub-controller.js';
 import { X } from './Icons.js';
 
 interface BulkOrganizerModalProps {
-  snapshot: FolderModalSnapshot;
-  controller: FolderModalController;
+  snapshot: CommandHubSnapshot;
+  controller: CommandHubController;
 }
 
 export function BulkOrganizerModal({ snapshot, controller }: BulkOrganizerModalProps) {

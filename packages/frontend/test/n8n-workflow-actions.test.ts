@@ -14,10 +14,10 @@ import type {
   WorkflowAssignment,
 } from '@n8n-fm/shared';
 import {
-  FolderModalController,
+  CommandHubController,
   type FolderServicePort,
   type N8nHostPort,
-} from '../src/domain/folder-modal-controller.js';
+} from '../src/domain/command-hub-controller.js';
 import type { WorkflowSummary } from '../src/domain/workflows.js';
 import { N8nRestClient } from '../src/host/n8n-client.js';
 import { loadPrefs, type ViewPreferences } from '../src/host/prefs.js';
@@ -254,7 +254,7 @@ function createPortalTestRig(opts?: {
   const navigateTo = vi.fn();
   const openInNewTab = vi.fn();
 
-  const controller = new FolderModalController({
+  const controller = new CommandHubController({
     folderService,
     n8nHost,
     prefsStorage: {

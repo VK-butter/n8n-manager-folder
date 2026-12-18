@@ -140,7 +140,7 @@ const press = (init: KeyboardEventInit, target: EventTarget = document.body, typ
 const altS = (init: KeyboardEventInit = {}, target?: EventTarget) =>
   press({ key: 's', code: 'KeyS', altKey: true, ...init }, target);
 const altA = () => press({ key: 'a', code: 'KeyA', altKey: true });
-const folderModal = () =>
+const hubWindow = () =>
   document
     .querySelector('[data-n8n-folder-portal-host]')
     ?.shadowRoot?.querySelector('[data-testid="fm-hub-modal"]') ?? null;
@@ -511,7 +511,7 @@ describe('a refresh that is asked for during another', () => {
     first.release();
     await settle();
     expect(lists).toBe(2);
-    expect(folderModal()!.textContent).toContain('Renamed');
+    expect(hubWindow()!.textContent).toContain('Renamed');
   });
 });
 
@@ -1524,7 +1524,7 @@ describe('when something breaks', () => {
     expect(warn.mock.calls[0]![0]).not.toContain('Graceful Fallback');
     altA();
     await settle();
-    expect(folderModal()).not.toBeNull();
+    expect(hubWindow()).not.toBeNull();
     expect(shadow().querySelector('[data-testid="fm-embedded-view"]')).not.toBeNull();
     broken.mockRestore();
     altS();

@@ -13,11 +13,11 @@ import type {
   WorkflowAssignment,
 } from '@n8n-fm/shared';
 import {
-  FolderModalController,
+  CommandHubController,
   type FolderServicePort,
   type N8nHostPort,
   type PrefsPort,
-} from '../src/domain/folder-modal-controller.js';
+} from '../src/domain/command-hub-controller.js';
 import { collectFolderSubtreeIds, computeReorderedSiblingIds } from '../src/domain/folder-paths.js';
 import type { CredentialAssetInfo, WorkflowDependenciesMap } from '../src/domain/relation-graph.js';
 import type { N8nTag, WorkflowSummary } from '../src/domain/workflows.js';
@@ -231,7 +231,7 @@ function createHarness(opts?: {
   const navigateTo = vi.fn();
   const onModalOpenChange = vi.fn();
 
-  const controller = new FolderModalController({
+  const controller = new CommandHubController({
     folderService,
     n8nHost,
     prefsStorage,
@@ -243,7 +243,7 @@ function createHarness(opts?: {
   return { controller, folderService, n8nHost, prefsStorage, navigateTo, onModalOpenChange };
 }
 
-describe('FolderModalController', () => {
+describe('CommandHubController', () => {
   it('hydrates data lazily on openHub, deduplicates concurrent refreshes, and handles 401 vs 500', async () => {
     const { controller, folderService, onModalOpenChange } = createHarness({
       workflows: [
@@ -559,7 +559,7 @@ describe('Issue #19: dependency error surfacing', () => {
   });
 });
 
-describe('FolderModalController & folder-paths (#22)', () => {
+describe('CommandHubController & folder-paths (#22)', () => {
   const makeFolder = (id: string, name: string, parentId: string | null, sortOrder = 0): ManagedFolder => ({
     id,
     name,
@@ -723,7 +723,7 @@ describe('FolderModalController & folder-paths (#22)', () => {
   });
 });
 
-describe('FolderModalController resize preferences (#21)', () => {
+describe('CommandHubController resize preferences (#21)', () => {
   it('defensively normalizes legacy partial preferences from prefsStorage.load()', () => {
     const legacyLoad = vi.fn(
       () =>
@@ -739,7 +739,7 @@ describe('FolderModalController resize preferences (#21)', () => {
     const save = vi.fn();
     const { folderService, n8nHost } = createHarness();
 
-    const controller = new FolderModalController({
+    const controller = new CommandHubController({
       folderService,
       n8nHost,
       prefsStorage: { load: legacyLoad, save },
@@ -833,7 +833,7 @@ describe('#20 workflow row actions, MCP access, and archive-gated delete', () =>
     expect(getMcpEnabled).not.toHaveBeenCalled();
     expect(controller.getSnapshot().mcpEnabled).toBe(false);
 
-    // Opening the Folder Modal hydrates mcpEnabled
+    // Opening the Command Hub hydrates mcpEnabled
     controller.openHub();
     await controller.refreshData();
     expect(getMcpEnabled).toHaveBeenCalled();
@@ -932,7 +932,7 @@ describe('#20 workflow row actions, MCP access, and archive-gated delete', () =>
     });
     const openInNewTab = vi.fn();
     let prefs = loadPrefs();
-    const controller = new FolderModalController({
+    const controller = new CommandHubController({
       folderService,
       n8nHost,
       prefsStorage: {
@@ -1203,7 +1203,7 @@ describe('#29 Folder Scope in the Workflow list and a choice that is gone', () =
     ],
     smartGroups: [opsGroup],
   });
-  const ids = (c: FolderModalController) =>
+  const ids = (c: CommandHubController) =>
     c.getSnapshot().visibleWorkflows.map((w) => w.id).sort();
 
   it('shows the same Workflow list as before for every choice, with and without search and Archived', async () => {

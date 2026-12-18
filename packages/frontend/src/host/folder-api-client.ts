@@ -13,7 +13,7 @@ import type {
   UpdateSmartGroupInput,
   WorkflowAssignment,
 } from '@n8n-fm/shared';
-import type { FolderServicePort } from '../domain/folder-modal-controller.js';
+import type { FolderServicePort } from '../domain/command-hub-controller.js';
 import { requestJson } from './http.js';
 
 export class FolderApiClient implements FolderServicePort {

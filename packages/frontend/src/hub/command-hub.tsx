@@ -1,6 +1,6 @@
 // The Schedule tab of the Command Hub: what runs when. The window draws it; this module holds its data and its switches.
 import { useEffect, useState } from 'preact/hooks';
-import type { FolderModalSnapshot } from '../domain/folder-modal-controller.js';
+import type { CommandHubSnapshot } from '../domain/command-hub-controller.js';
 import { buildFolderPathLabel } from '../domain/folder-paths.js';
 import { findScopeSmartGroup, folderScopeFilter, resolveFolderScope } from '../domain/folder-scope.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
@@ -11,7 +11,7 @@ import { buildJobs, usableZone, type ScheduleJob } from './week.js';
 
 export interface ScheduleTabDeps {
   n8nApi: Pick<N8nRestClient, 'listTriggers' | 'getInstanceTimezone' | 'getPublished'>;
-  shared(): Pick<FolderModalSnapshot, 'workflows' | 'folders' | 'assignments' | 'smartGroups' | 'activeView' | 'error'>;
+  shared(): Pick<CommandHubSnapshot, 'workflows' | 'folders' | 'assignments' | 'smartGroups' | 'activeView' | 'error'>;
   clearScope(): void; // back at all workflows, in the Folder Panel too
   refreshShared(): Promise<void>; // ends after a refresh that started with or after this call; never rejects
   whenRefreshed(): Promise<void>; // ends when no refresh is running, and starts none

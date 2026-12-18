@@ -1,4 +1,4 @@
-# ADR-0006: Native Dependency Index Chunking, Credential Asset Enrichment, and Workflow Action Parity
+# ADR-0008: Native Dependency Index Chunking, Credential Asset Enrichment, and Workflow Action Parity
 
 Status: accepted
 

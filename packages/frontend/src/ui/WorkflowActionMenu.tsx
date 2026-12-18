@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useFocusReturn } from './layers.js';
-import type { FolderModalController } from '../domain/folder-modal-controller.js';
+import type { CommandHubController } from '../domain/command-hub-controller.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import {
   Copy,
@@ -31,7 +31,7 @@ interface WorkflowActionMenuProps {
   workflow: WorkflowSummary;
   mcpEnabled: boolean;
   anchor: MenuAnchor | null;
-  controller: FolderModalController;
+  controller: CommandHubController;
   onClose: () => void;
 }
 

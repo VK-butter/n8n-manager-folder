@@ -3,10 +3,10 @@ import { useState } from 'preact/hooks';
 import {
   FOLDER_DRAG_MIME,
   WORKFLOW_DRAG_MIME,
-  type FolderModalController,
-  type FolderModalSnapshot,
+  type CommandHubController,
+  type CommandHubSnapshot,
   type TreeNode,
-} from '../domain/folder-modal-controller.js';
+} from '../domain/command-hub-controller.js';
 import { computeReorderedSiblingIds } from '../domain/folder-paths.js';
 import {
   ActopusMark,
@@ -26,8 +26,8 @@ import {
 } from './Icons.js';
 
 interface SidebarTreeProps {
-  snapshot: FolderModalSnapshot;
-  controller: FolderModalController;
+  snapshot: CommandHubSnapshot;
+  controller: CommandHubController;
 }
 
 function hasActiveDescendant(node: TreeNode, activeFolderId: string | null): boolean {

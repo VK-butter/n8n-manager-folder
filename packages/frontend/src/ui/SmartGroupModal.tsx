@@ -1,13 +1,13 @@
 import { Dialog } from './layers.js';
 import { useState } from 'preact/hooks';
 import type { SmartGroup, SmartGroupRule, SmartGroupStatusFilter } from '@n8n-fm/shared';
-import type { FolderModalController, FolderModalSnapshot } from '../domain/folder-modal-controller.js';
+import type { CommandHubController, CommandHubSnapshot } from '../domain/command-hub-controller.js';
 import { X } from './Icons.js';
 
 interface SmartGroupModalProps {
   editing?: SmartGroup;
-  snapshot: FolderModalSnapshot;
-  controller: FolderModalController;
+  snapshot: CommandHubSnapshot;
+  controller: CommandHubController;
 }
 
 export function SmartGroupModal({ editing, snapshot, controller }: SmartGroupModalProps) {
