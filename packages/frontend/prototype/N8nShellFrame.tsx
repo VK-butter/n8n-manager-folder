@@ -13,9 +13,11 @@ interface N8nShellFrameProps {
   children: ComponentChildren;
   /** Amended ADR-0004: folders live in the mascot's modal, so the sidebar has no folder tree. */
   plain?: boolean;
+  /** ADR-0007: nothing of ours in the sidebar. */
+  noEntry?: boolean;
 }
 
-export function N8nShellFrame({ children, plain }: N8nShellFrameProps) {
+export function N8nShellFrame({ children, plain, noEntry }: N8nShellFrameProps) {
   return (
     <div class={`n8n-shell ${plain ? 'is-plain' : ''}`}>
       <aside class="n8n-sidebar" aria-label="n8n Sidebar Simulation">
@@ -37,7 +39,7 @@ export function N8nShellFrame({ children, plain }: N8nShellFrameProps) {
             <KeyIcon size={15} />
             <span>Credentials</span>
           </div>
-          {plain && (
+          {plain && !noEntry && (
             <div class="n8n-nav-item is-active">
               <ActopusMark size={15} />
               <span>Command Hub</span>

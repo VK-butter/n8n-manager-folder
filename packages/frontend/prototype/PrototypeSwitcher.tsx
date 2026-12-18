@@ -7,7 +7,7 @@ import {
   TerminalIcon,
 } from './Icons.js';
 
-export type VariantKey = 'A' | 'B' | 'C' | 'I';
+export type VariantKey = 'A' | 'B' | 'C' | 'I' | 'J' | 'K' | 'L';
 
 export interface VariantMeta {
   key: VariantKey;
@@ -22,6 +22,9 @@ interface PrototypeSwitcherProps {
   onToggleTheme: () => void;
   asciiEnabled: boolean;
   onToggleAscii: () => void;
+  /** J, K, L: all four tabs, or the two that ship first */
+  twoTabs?: boolean;
+  onToggleTabs?: () => void;
 }
 
 export function PrototypeSwitcher({
@@ -32,6 +35,8 @@ export function PrototypeSwitcher({
   onToggleTheme,
   asciiEnabled,
   onToggleAscii,
+  twoTabs,
+  onToggleTabs,
 }: PrototypeSwitcherProps) {
   if (import.meta.env.PROD) return null;
 
@@ -98,6 +103,12 @@ export function PrototypeSwitcher({
       </button>
 
       <span class="proto-sw-sep" />
+
+      {onToggleTabs && (
+        <button type="button" class="proto-sw-chip" title="Show all four tabs, or only the two that ship first" onClick={onToggleTabs}>
+          {twoTabs ? '2 tabs (first release)' : '4 tabs (final)'}
+        </button>
+      )}
 
       <button
         type="button"

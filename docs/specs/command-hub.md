@@ -16,6 +16,8 @@ Three slices, each usable on its own. A tab appears only when its slice is built
 
 ## Opening the page
 
+> Replaced on 2026-12-18 by [Command Hub as one window](./command-hub-window.md). What follows describes the page as merged on 2026-12-17.
+
 - A **Command Hub** entry in n8n's left sidebar, below n8n's own navigation. When the sidebar is collapsed, only the icon shows.
 - `Alt+H` opens and closes it on any signed-in page. It is the way in if a future n8n changes its sidebar.
 - The page covers everything to the right of the sidebar. `Esc`, any n8n navigation and opening a workflow close it.
@@ -23,6 +25,8 @@ Three slices, each usable on its own. A tab appears only when its slice is built
 - Keys pressed and text pasted in the page never reach n8n's canvas behind it.
 
 ## Schedules
+
+> Changed on 2026-12-18 by [Command Hub as one window](./command-hub-window.md): the Folder Scope of the Folder Panel replaces the folder filter and includes subfolders, and opening with a scope on can pick a later hour than the current one.
 
 ### Week grid
 

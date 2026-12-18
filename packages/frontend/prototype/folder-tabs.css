@@ -1,0 +1,134 @@
+/* PROTOTYPE J, K, L. Colours and page content come from variant-i.css. */
+.ft-backdrop { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; background: rgb(6 7 10 / 0.72); }
+html[data-theme='light'] .ft-backdrop { background: rgb(15 23 42 / 0.42); }
+
+.vi-root.ft-window {
+  --paper: var(--bg);
+  --back: #2b2c34; /* a folder that lies behind */
+  --back-line: #474954;
+  --tab-h: 36px;
+  --peek: 12px;
+  container-type: normal;
+  width: 96vw;
+  height: 92vh;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+html[data-theme='light'] .vi-root.ft-window { --back: #dfe2e8; --back-line: #b9bec9; }
+
+.ft-stack { position: relative; display: flex; flex-direction: column; min-width: 0; height: 100%; }
+.ft-body {
+  position: relative;
+  z-index: 9;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--back-line);
+  border-radius: 0 12px 12px 12px;
+  background: var(--paper);
+  overflow: hidden;
+}
+
+/* Tabs: the shape is a tilted pseudo-element, so that the sloping sides keep their border */
+.ft-tabs { position: relative; display: flex; flex: none; padding-left: 0; }
+.vi-root .ft-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--tab-h);
+  margin-bottom: -1px;
+  padding: 0 26px 0 20px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ft-tab::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border: 1px solid var(--back-line);
+  border-bottom: 0;
+  border-radius: 9px 9px 0 0;
+  background: var(--back);
+  transform: perspective(60px) rotateX(12deg);
+  transform-origin: 0 100%;
+}
+.ft-tab + .ft-tab { margin-left: -6px; }
+.ft-tab:hover { color: var(--ink); }
+.vi-root .ft-tab[aria-selected='true'] { color: var(--ink); font-weight: 600; }
+.ft-tab[aria-selected='true']::before { background: var(--paper); }
+.vi-root .ft-tab:focus-visible { outline: none; }
+.ft-tab:focus-visible::before { border: 2px solid var(--ink); border-bottom: 0; }
+
+/* K: a deck. Each folder behind sits a step higher and a little narrower, and its tab goes with it. */
+.ft-K .ft-stack { padding-top: calc(var(--behind) * var(--peek)); }
+.ft-K .ft-tab { transform: translateY(calc(var(--depth) * var(--peek) * -1)); transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
+.ft-K .ft-tab + .ft-tab { margin-left: 2px; }
+.ft-K .ft-tabs { position: static; }
+.ft-sheet {
+  position: absolute;
+  top: calc((var(--behind) - var(--depth)) * var(--peek) + var(--tab-h) - 1px);
+  right: calc(var(--depth) * 8px);
+  left: 0;
+  height: 60px;
+  border: 1px solid var(--back-line);
+  border-radius: 0 10px 0 0;
+  background: var(--back);
+}
+.ft-K .ft-body { z-index: 9; }
+
+/* L: the panel lies on the desk, the folders start beside it */
+.vi-root.ft-L { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; }
+.ft-L > .ft-nav { border: 1px solid var(--back-line); border-radius: 12px; }
+.ft-L .ft-tab { padding-inline: 18px 30px; }
+.ft-L .ft-tab + .ft-tab { margin-left: -16px; padding-left: 26px; }
+.ft-L .ft-stack > .ft-tools { position: absolute; top: 0; right: 0; }
+.vi-root.ft-L .ft-stack > .ft-tools :is(input, .ft-close) { height: 30px; border-color: var(--back-line); background: var(--paper); }
+
+/* Folder Panel */
+.ft-nav { flex: none; width: 248px; padding: 14px 10px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--raise); }
+.ft-brand { display: flex; align-items: center; gap: 8px; padding: 0 8px 12px; }
+.ft-brand svg { color: var(--accent); }
+.ft-nav h3 { margin: 18px 8px 4px; font-size: 12px; font-weight: 500; color: var(--ink-2); }
+.ft-row { display: flex; align-items: center; border-radius: 6px; }
+.ft-row:hover { background: color-mix(in oklab, var(--ink) 6%, transparent); }
+.ft-row.is-picked { background: color-mix(in oklab, var(--ink) 13%, transparent); }
+.ft-row.is-child { margin-left: 16px; }
+.vi-root .ft-twist { flex: none; display: grid; place-items: center; width: 20px; height: 30px; padding: 0; border: 0; background: none; color: var(--ink-2); }
+.ft-twist[aria-expanded='true'] svg { transform: rotate(90deg); }
+.vi-root .ft-pick { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 30px; padding: 0 8px 0 2px; border: 0; background: none; text-align: left; }
+.ft-pick > svg { flex: none; color: var(--ink-2); }
+.ft-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ft-pick small { margin-left: auto; }
+.is-picked .ft-pick { font-weight: 500; }
+
+/* Page */
+.ft-page { display: flex; flex: 1; flex-direction: column; min-width: 0; container-type: inline-size; }
+.ft-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 20px; min-height: 60px; padding: 0 28px; border-bottom: 1px solid var(--line); }
+.vi-root .ft-scope { display: flex; align-items: center; align-self: center; gap: 12px; padding: 0; font-size: 17px; }
+.vi-root .ft-scope button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px 0 8px; border: 1px solid var(--line-2); border-radius: 13px; background: none; font-size: 13px; font-weight: 500; }
+.ft-tools { display: flex; align-items: center; gap: 8px; }
+.vi-root .ft-tools input { width: 250px; }
+.vi-root .ft-close { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid transparent; border-radius: 7px; background: none; }
+.vi-root .ft-close:hover { background: var(--raise); }
+.ft-scroll { flex: 1; min-height: 0; padding: 0 28px 72px; overflow-y: auto; }
+.ft-table { width: 100%; border-collapse: collapse; }
+.ft-table :is(th, td) { height: 44px; padding: 0 16px 0 0; border-bottom: 1px solid var(--line); text-align: left; color: var(--ink-2); font-weight: 400; white-space: nowrap; }
+.ft-table th { position: sticky; top: 0; z-index: 1; background: var(--paper); font-size: 13px; }
+.ft-table strong { color: var(--ink); }
+.ft-table :is(th, td):last-child { width: 1px; padding: 0; }
+.ft-in { display: inline-flex; align-items: center; gap: 8px; }
+
+.ft-mascot { position: fixed; right: 28px; bottom: 28px; z-index: 900; padding: 10px; border: 0; background: none; color: #ff6d5a; cursor: pointer; }
+@media (max-width: 900px) { .ft-nav { width: 190px; } .vi-root .ft-tools input { width: 150px; } }
+@media (prefers-reduced-motion: reduce) { .ft-K .ft-tab { transition: none; } }
+
+/* The picked tab and what lies under it are one sheet of paper */
+.ft-body .ft-nav { background: var(--paper); }
+.vi-root.ft-L { grid-template-rows: minmax(0, 1fr); }
