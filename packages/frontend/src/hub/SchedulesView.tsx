@@ -331,7 +331,8 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
           </div>
         )}
         {/* Always there: a screen reader says only what changes in an element that it knows */}
-        <p class={message && 'ch-empty ch-none'} role="status">{message}</p>
+        {/* Above the grid when all in scope are switched off; alone in its place otherwise */}
+        <p class={message && (inScope.some(keep) ? 'ch-empty' : 'ch-empty ch-none')} role="status">{message}</p>
         {loaded.current && (
           <Schedules
             jobs={props.jobs}
