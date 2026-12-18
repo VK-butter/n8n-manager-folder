@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useFocusReturn } from './layers.js';
 import type { FolderModalController } from '../domain/folder-modal-controller.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import {
@@ -43,6 +44,7 @@ export function WorkflowActionMenu({
 }: WorkflowActionMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [measuredSize, setMeasuredSize] = useState<{ width: number; height: number } | null>(null);
+  useFocusReturn(menuRef, anchor?.triggerEl);
 
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -97,12 +99,6 @@ export function WorkflowActionMenu({
   }
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      controller.handleEscapeKey();
-      return;
-    }
     const items = Array.from(
       menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [],
     );

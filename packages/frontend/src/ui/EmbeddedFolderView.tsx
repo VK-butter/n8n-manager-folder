@@ -1,3 +1,4 @@
+import { InlineField } from './layers.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   WORKFLOW_DRAG_MIME,
@@ -397,7 +398,7 @@ export function EmbeddedFolderView({
                         }`}
                       />
                       {renamingWfId === wf.id ? (
-                        <div style={{ display: 'flex', gap: '4px', flex: 1 }}>
+                        <InlineField style={{ display: 'flex', gap: '4px', flex: 1 }} close={() => setRenamingWfId(null)}>
                           <input
                             class="fm-input"
                             value={renameText}
@@ -409,7 +410,6 @@ export function EmbeddedFolderView({
                                   if (ok) setRenamingWfId(null);
                                 });
                               }
-                              if (e.key === 'Escape') setRenamingWfId(null);
                             }}
                             autoFocus
                           />
@@ -425,7 +425,7 @@ export function EmbeddedFolderView({
                           >
                             Save
                           </button>
-                        </div>
+                        </InlineField>
                       ) : (
                         <button
                           type="button"

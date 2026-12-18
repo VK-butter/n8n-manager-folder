@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { FolderModalController, FolderModalSnapshot } from '../domain/folder-modal-controller.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import { BulkOrganizerModal } from './BulkOrganizerModal.js';
 import { EmbeddedFolderView } from './EmbeddedFolderView.js';
 import { ActopusMark, Check, X } from './Icons.js';
 import { SidebarTree } from './SidebarTree.js';
+import { createLayers, Dialog, LayersContext, type Layers } from './layers.js';
 import { SmartGroupModal } from './SmartGroupModal.js';
 import { WorkflowActionMenu, type MenuAnchor } from './WorkflowActionMenu.js';
 
 interface PortalRootProps {
   snapshot: FolderModalSnapshot;
   controller: FolderModalController;
+  layers?: Layers; // tests that draw the window alone leave it out
 }
 
 function ErrorBanner({ error, onDismiss }: { error: string; onDismiss: () => void }) {
@@ -70,8 +72,7 @@ function TagsEditorModal({
   };
 
   return (
-    <div class="fm-backdrop" onClick={onClose}>
-      <div class="fm-modal" onClick={(e) => e.stopPropagation()}>
+    <Dialog data-testid="fm-tags-modal" onClose={onClose}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <h3 style={{ margin: 0 }}>Tags: {workflow.name}</h3>
           <button type="button" class="fm-icon-btn" aria-label="Close" onClick={onClose}>
@@ -127,16 +128,42 @@ function TagsEditorModal({
             Save Tags
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
-export function PortalRoot({ snapshot, controller }: PortalRootProps) {
+export function PortalRoot({ snapshot, controller, layers: given }: PortalRootProps) {
+  const [own] = useState(createLayers);
+  const layers = given ?? own;
   const { modal } = snapshot;
   const [draggingSidebar, setDraggingSidebar] = useState(false);
   const sidebarDragCleanupRef = useRef<(() => void) | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
+  const windowRef = useRef<HTMLDivElement>(null);
+  const lastFocus = useRef<Element | null>(null);
+
+  useLayoutEffect(() => {
+    layers.setHome(() => windowRef.current?.focus({ preventScroll: true }));
+    return () => layers.setHome(null);
+  }, [layers]);
+
+  // When the control with focus is gone, for example a folder that was deleted, focus stays in the window
+  useLayoutEffect(() => {
+    const el = windowRef.current;
+    if (!el) return;
+    const root = el.getRootNode() as ShadowRoot;
+    const track = (e: Event) => void (lastFocus.current = e.composedPath()[0] as Element);
+    root.addEventListener('focusin', track);
+    return () => root.removeEventListener('focusin', track);
+  }, [snapshot.modalOpen]);
+  useLayoutEffect(() => {
+    const el = windowRef.current;
+    if (!el || !lastFocus.current || lastFocus.current.isConnected) return;
+    lastFocus.current = null;
+    const root = el.getRootNode() as ShadowRoot;
+    const isLost = document.activeElement === document.body || (document.activeElement === root.host && !root.activeElement);
+    if (isLost) layers.focusHome();
+  });
 
   useEffect(() => () => {
     sidebarDragCleanupRef.current?.();
@@ -204,7 +231,7 @@ export function PortalRoot({ snapshot, controller }: PortalRootProps) {
   };
 
   return (
-    <>
+    <LayersContext.Provider value={layers}>
       {snapshot.mascotFallback && !snapshot.modalOpen && (
         <button
           type="button"
@@ -225,6 +252,8 @@ export function PortalRoot({ snapshot, controller }: PortalRootProps) {
           onClick={() => controller.closeHub()}
         >
           <div
+            ref={windowRef}
+            tabIndex={-1}
             class="fm-hub-modal"
             role="dialog"
             aria-modal="true"
@@ -284,12 +313,7 @@ export function PortalRoot({ snapshot, controller }: PortalRootProps) {
       )}
 
       {modal.kind === 'delete-folder' && (
-        <div class="fm-backdrop" onClick={() => controller.closeModal()}>
-          <div
-            class="fm-modal"
-            data-testid="fm-delete-folder-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <Dialog data-testid="fm-delete-folder-modal" onClose={() => controller.closeModal()}>
             <h3 style={{ margin: 0 }}>Delete Managed Folder “{modal.folder.name}”?</h3>
             {snapshot.error && (
               <ErrorBanner
@@ -317,17 +341,11 @@ export function PortalRoot({ snapshot, controller }: PortalRootProps) {
                 Delete Folder
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {modal.kind === 'delete-workflow' && (
-        <div class="fm-backdrop" onClick={() => controller.closeModal()}>
-          <div
-            class="fm-modal"
-            data-testid="fm-delete-workflow-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <Dialog data-testid="fm-delete-workflow-modal" onClose={() => controller.closeModal()}>
             <h3 style={{ margin: 0 }}>Delete Workflow “{modal.workflow.name}”?</h3>
             {snapshot.error && (
               <ErrorBanner
@@ -353,8 +371,7 @@ export function PortalRoot({ snapshot, controller }: PortalRootProps) {
                 Delete Workflow
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {modal.kind === 'edit-tags' && (
@@ -368,6 +385,6 @@ export function PortalRoot({ snapshot, controller }: PortalRootProps) {
           onSave={(tagNames) => controller.saveWorkflowTags(modal.workflow, tagNames)}
         />
       )}
-    </>
+    </LayersContext.Provider>
   );
 }

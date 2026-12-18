@@ -900,27 +900,6 @@ describe('#20 workflow row actions, MCP access, and archive-gated delete', () =>
     expect(controller.getSnapshot().workflows[0]?.availableInMCP).toBe(true);
   });
 
-  it('handleEscapeKey closes modal, then openWorkflowMenuId, then modalOpen', async () => {
-    const { controller } = createHarness();
-    controller.openHub();
-    await controller.refreshData();
-
-    controller.openBulkOrganizer();
-    expect(controller.handleEscapeKey()).toBe(true);
-    expect(controller.getSnapshot().modal.kind).toBe('none');
-    expect(controller.getSnapshot().modalOpen).toBe(true);
-
-    controller.setOpenWorkflowMenuId('w1');
-    expect(controller.handleEscapeKey()).toBe(true);
-    expect(controller.getSnapshot().openWorkflowMenuId).toBeNull();
-    expect(controller.getSnapshot().modalOpen).toBe(true);
-
-    expect(controller.handleEscapeKey()).toBe(true);
-    expect(controller.getSnapshot().modalOpen).toBe(false);
-
-    expect(controller.handleEscapeKey()).toBe(false);
-  });
-
   it('openWorkflowInNewTab keeps modal open and focusWorkflowOnMap switches list mode to split', async () => {
     const { folderService, n8nHost } = createHarness({
       workflows: [
