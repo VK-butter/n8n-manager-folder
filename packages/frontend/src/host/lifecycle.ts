@@ -1,10 +1,11 @@
 import { h, render } from 'preact';
 import { mountActopusMascot, type ActopusLauncherHandle } from '@n8n-fm/mascot';
 import tokensCss from '../styles/tokens.css?inline';
-import { FolderModalController, type FolderModalSnapshot } from '../domain/folder-modal-controller.js';
+import { FolderModalController, type FolderModalSnapshot, type HubTab } from '../domain/folder-modal-controller.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
-import { createCommandHub } from '../hub/command-hub.js';
-import { coverRules, isFromCovered, watchHostTheme, wantsEscape } from '../hub/host-layout.js';
+import { createScheduleTab } from '../hub/command-hub.js';
+import hubCss from '../hub/hub.css?inline';
+import { coverRules, watchHostTheme } from '../hub/host-layout.js';
 import { createLayers } from '../ui/layers.js';
 import { PortalRoot } from '../ui/PortalRoot.js';
 import { guardWindow } from './window-guard.js';
@@ -64,6 +65,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
+const SHORTCUTS: Record<string, HubTab | undefined> = { KeyA: 'workflow', KeyS: 'schedule' };
+
 export function startPlugin(): HostController {
   const versionInfo = detectHostVersion();
   const nonce = readCspNonce();
@@ -75,7 +78,7 @@ export function startPlugin(): HostController {
 
   const n8nApi = new N8nRestClient(versionInfo.restEndpointPrefix);
   const layers = createLayers();
-  const windowRules = coverRules(PORTAL_HOST_ATTR, { sidebarKept: false });
+  const windowRules = coverRules(PORTAL_HOST_ATTR);
   const controller = new FolderModalController({
     folderService: new FolderApiClient(),
     n8nHost: n8nApi,
@@ -83,10 +86,10 @@ export function startPlugin(): HostController {
     navigateTo,
     isAuthenticatedPath: () => isAuthenticatedAppPath(window.location.pathname),
     onModalOpenChange: (open) => {
-      if (open) commandHub.close();
-      mascotHandle?.setModalOpen(open || commandHub.isOpen());
+      if (!open) schedule.close();
+      mascotHandle?.setModalOpen(open);
     },
-    onRefreshed: (readFrom) => commandHub.sharedChanged(readFrom),
+    onRefreshed: (readFrom) => schedule.sharedChanged(readFrom),
   });
 
   const ensurePortalMounted = (): void => {
@@ -94,9 +97,19 @@ export function startPlugin(): HostController {
     if (!document.body) return;
     portalHost = document.createElement('div');
     portalHost.setAttribute(PORTAL_HOST_ATTR, 'true');
-    fallback.registerCleanup(watchHostTheme((theme) => portalHost?.setAttribute('data-theme', theme), () => {}));
+    portalHost.className = 'ignore-key-press-canvas'; // n8n looks for it on the focused element, and sees only this one
+    fallback.registerCleanup(
+      watchHostTheme((theme) => {
+        portalHost?.setAttribute('data-theme', theme);
+        schedule.setTheme(theme);
+      }, () => {}),
+    );
     portalShadow = portalHost.attachShadow({ mode: 'open' });
-    injectShadowStyles(portalShadow, tokensCss, nonce);
+    // Every selector of the Schedule page starts with a ch- class, and the window's own rules leave .ch-root alone
+    injectShadowStyles(portalShadow, `${tokensCss}\n${hubCss}`, nonce);
+    const shadow = portalShadow;
+    // Ends the timers, animations and listeners of the pages
+    fallback.registerCleanup(() => render(null, shadow));
     document.body.appendChild(portalHost);
   };
 
@@ -105,7 +118,7 @@ export function startPlugin(): HostController {
     try {
       ensurePortalMounted();
       if (!portalShadow) return;
-      render(h(PortalRoot, { snapshot, controller, layers }), portalShadow);
+      render(h(PortalRoot, { snapshot, controller, layers, schedule }), portalShadow);
     } catch (err) {
       fallback.trigger(err instanceof Error ? err.message : 'Render exception');
     }
@@ -140,9 +153,7 @@ export function startPlugin(): HostController {
     }
   };
 
-  // Created before the key listener below, so that keys are kept from n8n before they are acted on
-  const commandHub = createCommandHub({
-    nonce,
+  const schedule = createScheduleTab({
     n8nApi,
     shared: () => {
       const snapshot = controller.getSnapshot();
@@ -151,14 +162,11 @@ export function startPlugin(): HostController {
     refreshShared: async () => {
       if (!fallback.isTriggered()) await controller.refreshData();
     },
+    whenRefreshed: () => controller.whenRefreshed(),
     switchWorkflow,
     openWorkflow: (id) => controller.openWorkflow(id),
-    onOpenChange: (open) => {
-      if (open && controller.getSnapshot().modalOpen) controller.closeHub();
-      mascotHandle?.setModalOpen(open);
-    },
+    focusHome: () => layers.focusHome(),
   });
-  fallback.registerCleanup(commandHub.destroy);
 
   const handleKeyDown = (e: KeyboardEvent) => {
     try {
@@ -170,31 +178,23 @@ export function startPlugin(): HostController {
         e.stopPropagation();
         return;
       }
-      if (e.key === 'Escape' && commandHub.isOpen() && !wantsEscape(e)) {
-        e.preventDefault();
-        e.stopPropagation();
-        commandHub.close();
-        return;
-      }
       // Nobody types in a field that the Command Hub covers
-      const isTyping = () =>
-        isEditableTarget(e.composedPath()[0] ?? null) &&
-        !(commandHub.isOpen() && isFromCovered(e)) &&
-        !(isWindowOpen && windowRules.isFromCovered(e));
+      const isTyping = () => isEditableTarget(e.composedPath()[0] ?? null) && !(isWindowOpen && windowRules.isFromCovered(e));
       // e.code, because e.key is another letter on a Thai keyboard layout
-      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyA') {
+      const tab = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey ? SHORTCUTS[e.code] : undefined;
+      if (tab) {
         if (isTyping() || !isAuthenticatedAppPath(window.location.pathname)) return;
         e.preventDefault();
         e.stopPropagation();
         // No input of a dialog is lost, and n8n's dialog stays in front
-        const isBusy = controller.getSnapshot().modal.kind !== 'none' || windowRules.hasOpenLayer();
-        if (!e.repeat && !isBusy) controller.toggleHub();
-      }
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyH') {
-        if (isTyping() || !isAuthenticatedAppPath(window.location.pathname)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (!e.repeat) commandHub.toggle();
+        const { modal, modalOpen, hubTab } = controller.getSnapshot();
+        if (e.repeat || modal.kind !== 'none' || windowRules.hasOpenLayer()) return;
+        if (!modalOpen) controller.openHub(tab);
+        else if (hubTab === tab) controller.closeHub();
+        else {
+          controller.pickHubTab(tab);
+          layers.focusHome();
+        }
       }
     } catch (err) {
       fallback.trigger(err instanceof Error ? err.message : 'Keyboard shortcut error');
@@ -256,7 +256,6 @@ export function startPlugin(): HostController {
           (metadata as { to?: { path?: string } } | undefined)?.to?.path ??
           window.location.pathname;
         mascotHandle?.setPath(nextPath, store);
-        commandHub.close();
         if (controller.getSnapshot().modalOpen) {
           controller.closeHub();
         }
@@ -270,8 +269,8 @@ export function startPlugin(): HostController {
     fallback.registerCleanup(
       subscribeExternalHook('workflow', op, (_store, metadata) => {
         try {
-          if (op === 'published') commandHub.forget((metadata as { workflowId?: unknown } | null | undefined)?.workflowId);
-          if (controller.getSnapshot().modalOpen || commandHub.isOpen()) {
+          if (op === 'published') schedule.forget((metadata as { workflowId?: unknown } | null | undefined)?.workflowId);
+          if (controller.getSnapshot().modalOpen) {
             void controller.refreshData();
           }
         } catch (err) {

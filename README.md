@@ -23,7 +23,9 @@ To see a state without running anything, call `__n8nMascotDebug.set('error')` in
 
 ## Command Hub
 
-A page inside n8n that shows every scheduled workflow on a grid of 7 days by 24 hours: what runs when, which hours are crowded and which are free. Open it with the **Command Hub** entry in n8n's sidebar, or press `Alt+H` on any signed-in page. `Esc` closes it.
+One window inside n8n, with the Folder Panel on the left and a tab for each page. Click the Mascot or press `Alt+A` on any signed-in page for the **Workflow** tab, or `Alt+S` for the **Schedule** tab. The shortcut of the tab in front closes the window, and so does `Esc`, one open thing at a time.
+
+The Schedule tab shows every scheduled workflow on a grid of 7 days by 24 hours: what runs when, which hours are crowded and which are free.
 
 Workflows can be switched off and on there. Switching one back on brings back the version that was running, not newer unpublished edits. The browser remembers that version, also after it is closed.
 

@@ -110,7 +110,6 @@ beforeEach(() => {
     onToggle: vi.fn(async () => {}),
     onOpen: vi.fn(),
     onRetry: vi.fn(),
-    onClose: vi.fn(),
     now: () => NOW,
   };
 });
@@ -122,27 +121,26 @@ afterEach(() => {
 });
 
 describe('SchedulesView: header', () => {
-  it('names the page and the zone, takes focus on the heading and closes', () => {
+  it('names the page and the zone, and leaves the name of the window and its close button to the window', () => {
     show({ theme: 'light', jobs: [job('A', [thu9])] });
-    const title = one('heading', 'Command Hub');
+    const title = one('heading', 'Schedules');
     expect(title.tagName).toBe('H1');
-    expect(text(title)).toBe('Command Hub Schedules, times in Asia/Bangkok');
-    expect(title.getAttribute('tabindex')).toBe('-1');
+    expect(text(title)).toBe('Schedules Times in Asia/Bangkok');
+    expect(page()).not.toContain('Command Hub');
+    expect(byRole('button', 'Close Command Hub')).toEqual([]);
     expect(root.querySelector('.ch-root')!.getAttribute('data-theme')).toBe('light');
-    click(one('button', 'Close Command Hub'));
-    expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 
   it('says so when the browser does not know the zone of n8n', () => {
     show({ jobs: [job('A', [thu9])], unknownZone: 'Europe/Kyiv' });
-    expect(text(one('heading', 'Command Hub'))).toBe(
-      'Command Hub Schedules, times in Asia/Bangkok. This browser does not know Europe/Kyiv.',
+    expect(text(one('heading', 'Schedules'))).toBe(
+      'Schedules Times in Asia/Bangkok. This browser does not know Europe/Kyiv.',
     );
   });
 
   it('names no zone before the first load, when it is not known yet', () => {
     show({ status: 'loading' });
-    expect(text(one('heading', 'Command Hub'))).toBe('Command Hub Schedules');
+    expect(text(one('heading', 'Schedules'))).toBe('Schedules');
   });
 });
 
@@ -621,7 +619,6 @@ describe('SchedulesView: status', () => {
     expect(text(one('status'))).toBe('Loading schedules...');
     expect(page()).not.toContain(EMPTY);
     expect(byRole('grid')).toEqual([]);
-    expect(one('button', 'Close Command Hub')).toBeTruthy();
   });
 
   it('offers Try again after a failed load', () => {
@@ -651,6 +648,6 @@ describe('SchedulesView: status', () => {
     click(one('button', 'Try again'));
     show({ status: 'loading', error: null });
     expect(byRole('alert')).toEqual([]);
-    expect(root.activeElement).toBe(one('heading', 'Command Hub')); // focus does not fall to the n8n page
+    expect(props.onRetry).toHaveBeenCalledTimes(1); // which puts focus on the picked tab of the window
   });
 });

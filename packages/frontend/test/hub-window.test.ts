@@ -176,14 +176,17 @@ describe('opening and closing', () => {
 });
 
 describe('the frame', () => {
-  it('holds the name, the close button and one Workflow tab, with room for four', async () => {
+  it('holds the name, the close button and the Workflow and Schedule tabs', async () => {
     await open();
     expect(hub()!.getAttribute('aria-label')).toBe('Command Hub');
     expect($('[data-testid="fm-hub-frame"]')!.textContent).toContain('Command Hub');
     expect(root().querySelectorAll('[aria-label="Close Command Hub"]')).toHaveLength(1);
     expect($('[data-testid="fm-embedded-view"] [aria-label^="Close"]')).toBeNull();
     const list = $('[role="tablist"]')!;
-    expect(tabs().map((t) => t.textContent)).toEqual(['Workflow']);
+    expect(tabs().map((t) => [t.textContent, t.title])).toEqual([
+      ['Workflow', 'Workflow (Alt+A)'],
+      ['Schedule', 'Schedule (Alt+S)'],
+    ]);
     const [tab] = tabs();
     expect(tab!.getAttribute('aria-selected')).toBe('true');
     expect(tab!.title).toBe('Workflow (Alt+A)');
@@ -290,14 +293,88 @@ describe('focus', () => {
   });
 });
 
-describe('Schedule until it moves into the window', () => {
-  it('changes places with the window, both ways', async () => {
+describe('the Schedule tab', () => {
+  const picked = () => tabs().find((t) => t.getAttribute('aria-selected') === 'true')!.textContent;
+  const altS = (init: KeyboardEventInit = {}) => press({ key: 'ห', code: 'KeyS', altKey: true, ...init });
+
+  it('opens with Alt+S, switches with Alt+A and Alt+S, and closes with the key of the tab in front', async () => {
+    altS();
+    await settle();
+    expect(picked()).toBe('Schedule');
+    expect(focused()).toBe(tabs()[1]);
+    altA();
+    await settle();
+    expect([isOpen(), picked()]).toEqual([true, 'Workflow']);
+    expect(focused()).toBe(tabs()[0]);
+    altS();
+    await settle();
+    altS();
+    await settle();
+    expect(isOpen()).toBe(false);
+  });
+
+  it('opens on Workflow from the Mascot, also after Schedule was in front', async () => {
+    altS();
+    await settle();
+    press({ key: 'Escape' });
+    document.querySelector('[data-n8n-mascot-host]')!.shadowRoot!.querySelector<HTMLElement>('#body')!.click();
+    await settle();
+    expect(picked()).toBe('Workflow');
+  });
+
+  it('moves between the tabs with the arrow keys', async () => {
     await open();
+    press({ key: 'ArrowRight' }, tabs()[0]);
+    await settle();
+    expect(picked()).toBe('Schedule');
+    expect(focused()).toBe(tabs()[1]);
+    press({ key: 'ArrowRight' }, tabs()[1]);
+    await settle();
+    expect(picked()).toBe('Workflow');
+    press({ key: 'End' }, tabs()[0]);
+    await settle();
+    expect(picked()).toBe('Schedule');
+  });
+
+  it('leaves nothing of ours in the sidebar, and Alt+H does nothing', async () => {
+    vi.advanceTimersByTime(3000);
+    expect(el('sidebar').querySelector('[data-n8n-command-hub-entry]')).toBeNull();
     press({ key: 'h', code: 'KeyH', altKey: true });
     await settle();
-    expect(document.querySelector(SCHEDULE)).not.toBeNull();
     expect(isOpen()).toBe(false);
-    await open();
     expect(document.querySelector(SCHEDULE)).toBeNull();
+  });
+
+  it('closes an open workflow menu when the tab changes', async () => {
+    await open();
+    $('[data-testid="fm-wf-menu-btn-Report"]')!.click();
+    await settle();
+    expect($('[data-testid="fm-wf-action-menu"]')).not.toBeNull();
+    tabs()[1]!.click();
+    await settle();
+    expect($('[data-testid="fm-wf-action-menu"]')).toBeNull();
+  });
+
+  it('keeps the search of each page through a tab change, and starts afresh after closing', async () => {
+    await open();
+    const search = $<HTMLInputElement>('[data-testid="fm-search-input"]')!;
+    search.value = 'Rep';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    altS();
+    await settle();
+    const scheduleSearch = $<HTMLInputElement>('[data-testid="fm-schedule-page"] input[type="search"]')!;
+    scheduleSearch.value = 'Rep';
+    scheduleSearch.dispatchEvent(new Event('input', { bubbles: true }));
+    altA();
+    await settle();
+    expect($<HTMLInputElement>('[data-testid="fm-search-input"]')!.value).toBe('Rep');
+    altS();
+    await settle();
+    expect($<HTMLInputElement>('[data-testid="fm-schedule-page"] input[type="search"]')!.value).toBe('Rep');
+    altS();
+    await settle();
+    altS();
+    await settle();
+    expect($<HTMLInputElement>('[data-testid="fm-schedule-page"] input[type="search"]')!.value).toBe('');
   });
 });

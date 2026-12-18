@@ -4,8 +4,7 @@ import { startPlugin, type HostController } from '../src/host/lifecycle.js';
 
 // The real plugin on a copy of n8n's layout, with n8n and the Folder Service behind a stubbed fetch.
 
-const ENTRY = '[data-n8n-command-hub-entry]';
-const PAGE = '[data-n8n-command-hub-host]';
+const PAGE = '[data-n8n-folder-portal-host]'; // the Command Hub window
 const GONE = "The version that was running is no longer in n8n's history. Open the workflow to publish it.";
 const CHANGED = 'It was changed in n8n a moment ago. Check it and switch it on again.';
 const READING = 'Its schedule is still being read. Try again in a moment.';
@@ -115,10 +114,15 @@ let stray: [string, EventListener, boolean][] = [];
 const settle = async () => {
   for (let i = 0; i < 25; i += 1) await new Promise((r) => setImmediate(r));
 };
-const page = () => document.querySelector<HTMLElement>(PAGE);
-const root = () => page()!.shadowRoot!;
+const shadow = () => document.querySelector<HTMLElement>(PAGE)!.shadowRoot!;
+/** The Schedule tab while it is in front; null while the window is closed or shows another tab. */
+const page = () => {
+  const found = document.querySelector(PAGE)?.shadowRoot?.querySelector<HTMLElement>('[data-testid="fm-schedule-page"]');
+  return found && !found.hidden ? found : null;
+};
+const root = () => page()!;
+const pickedTab = () => shadow().querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
 const text = () => root().querySelector('.ch-root')!.textContent!.replace(/\s+/g, ' ');
-const entry = () => document.querySelector(ENTRY)!.shadowRoot!.querySelector('button')!;
 const row = (name = 'Report') =>
   [...root().querySelectorAll('li.ch-lane')].find((li) => li.querySelector('strong')!.textContent === name);
 const isOff = () => row()!.classList.contains('is-off');
@@ -133,8 +137,8 @@ const press = (init: KeyboardEventInit, target: EventTarget = document.body, typ
   target.dispatchEvent(event);
   return event;
 };
-const altH = (init: KeyboardEventInit = {}, target?: EventTarget) =>
-  press({ key: 'h', code: 'KeyH', altKey: true, ...init }, target);
+const altS = (init: KeyboardEventInit = {}, target?: EventTarget) =>
+  press({ key: 's', code: 'KeyS', altKey: true, ...init }, target);
 const altA = () => press({ key: 'a', code: 'KeyA', altKey: true });
 const folderModal = () =>
   document
@@ -147,7 +151,7 @@ const runHook = (group: string, name: string, payload?: unknown) =>
 const navigate = () => runHook('main', 'routeChange');
 const saved = () => runHook('workflow', 'afterUpdate');
 async function open() {
-  altH();
+  altS();
   await settle();
 }
 async function click(el: HTMLElement) {
@@ -195,8 +199,8 @@ function layout() {
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (isHidden(this)) return new DOMRect();
     if (this.matches(PAGE)) {
-      const [left, top] = [parseInt((this as HTMLElement).style.left), parseInt((this as HTMLElement).style.top)];
-      return new DOMRect(left, top, window.innerWidth - left, window.innerHeight - top);
+      const isOpen = (this as HTMLElement).shadowRoot?.querySelector('[data-testid="fm-hub-modal"]');
+      return isOpen ? new DOMRect(0, 0, window.innerWidth, window.innerHeight) : new DOMRect();
     }
     if (this.closest('#sidebar')) return new DOMRect(0, 0, 200, window.innerHeight);
     if (this.closest('#toast')) return new DOMRect(800, 10, 200, 40);
@@ -254,112 +258,34 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-describe('the sidebar entry', () => {
-  it('adds one entry after n8n navigation and adds it again when the sidebar is rebuilt', () => {
-    expect(document.querySelectorAll(ENTRY)).toHaveLength(1);
-    expect(document.querySelector(ENTRY)!.previousElementSibling!.className).toBe('scroll');
-    expect(entry().textContent).toBe('Command Hub');
-
-    document.getElementById('sidebar')!.innerHTML = '<div id="side-menu"><p>rebuilt</p></div>';
-    expect(document.querySelector(ENTRY)).toBeNull();
-    vi.advanceTimersByTime(1000);
-    expect(document.querySelectorAll(ENTRY)).toHaveLength(1);
-    expect(document.getElementById('side-menu')!.lastElementChild!.matches(ENTRY)).toBe(true);
-
-    plugin.destroy();
-    vi.advanceTimersByTime(5000);
-    expect(document.querySelector(ENTRY)).toBeNull();
-  });
-
-  it('opens and closes the page, and says when it is open', async () => {
-    expect(entry().getAttribute('aria-current')).toBeNull();
-    await click(entry());
-    expect(text()).toContain('Report');
-    expect(entry().getAttribute('aria-current')).toBe('page');
-    await click(entry());
-    expect(page()).toBeNull();
-    expect(entry().getAttribute('aria-current')).toBeNull();
-  });
-
-  it('removes only itself when it fails', async () => {
-    plugin.destroy();
-    warn.mockClear();
-    const find = vi.spyOn(document, 'getElementById').mockImplementation(() => {
-      throw new Error('broken');
-    });
-    start();
-    vi.advanceTimersByTime(5000);
-    find.mockRestore();
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(document.querySelector(ENTRY)).toBeNull();
-    await open();
-    expect(text()).toContain('Report');
-  });
-
-  it('does not change any existing child of #side-menu or #content', async () => {
-    const children = () => [...document.getElementById('side-menu')!.children].filter((e) => !e.matches(ENTRY));
-    const snapshot = () =>
-      [...children(), ...document.querySelectorAll('#content #content > *')].map((e) => e.outerHTML);
-    document.querySelector(ENTRY)!.remove();
-    const original = snapshot();
-    const nodes = children();
-    vi.advanceTimersByTime(1000);
-    await open();
-    expect(document.querySelector(ENTRY)).not.toBeNull();
-    expect(snapshot()).toEqual(original);
-    expect(children()).toEqual(nodes);
-    altH();
-    await settle();
-    expect(snapshot()).toEqual(original);
-  });
-});
-
 describe('opening and closing', () => {
-  it('still opens with Alt+H when there is no sidebar', async () => {
-    document.body.innerHTML = '<div id="n8n-app"></div>';
-    await open();
-    expect(text()).toContain('Report');
-    expect([page()!.style.left, page()!.style.top]).toEqual(['0px', '0px']);
-  });
-
-  it('covers the area right of the sidebar', async () => {
-    document.getElementById('sidebar')!.getBoundingClientRect = () => new DOMRect(0, 40, 200, 700);
-    await open();
-    expect([page()!.style.left, page()!.style.top]).toEqual(['200px', '40px']);
-    expect(page()!.parentElement).toBe(document.body);
-  });
-
-  it('opens with Alt+H on a Thai layout, but not while typing in a field', async () => {
-    altH({}, document.getElementById('field')!);
+  it('opens with Alt+S on a Thai layout, but not while typing in a field', async () => {
+    altS({}, document.getElementById('field')!);
+    await settle();
     expect(page()).toBeNull();
-    altH({ key: '้' });
+    altS({ key: 'ห' });
     await settle();
     expect(page()).not.toBeNull();
-    altH({}, root().querySelector('input')!);
+    altS({}, root().querySelector('input')!);
     expect(page()).not.toBeNull();
-    altH({ key: '้' });
+    altS({ key: 'ห' });
     expect(page()).toBeNull();
   });
 
   it('does nothing on /signin', async () => {
     window.history.replaceState(null, '', '/signin');
-    vi.advanceTimersByTime(1000);
-    expect(document.querySelector(ENTRY)).toBeNull();
-    const event = altH();
+    const event = altS();
     await settle();
     expect(event.defaultPrevented).toBe(false);
     expect(page()).toBeNull();
     expect(calls).toEqual([]);
   });
 
-  it('closes on Escape, route change and a click on an n8n sidebar item', async () => {
+  it('closes on Escape and on a route change', async () => {
     const ways: Record<string, () => void> = {
       escape: () => press({ key: 'Escape' }),
       'escape in the search field': () => press({ key: 'Escape' }, root().querySelector('input')!),
       'route change': navigate,
-      link: () => document.querySelector<HTMLElement>('#home span')!.click(),
-      logo: () => document.getElementById('logo')!.click(),
-      'menu item': () => document.getElementById('help')!.click(),
     };
     for (const [name, close] of Object.entries(ways)) {
       await open();
@@ -369,10 +295,8 @@ describe('opening and closing', () => {
     }
   });
 
-  it('stays open on the collapse button, empty sidebar areas, and Escape in an n8n dialog or field', async () => {
+  it('stays open on Escape in an n8n dialog or field above it', async () => {
     await open();
-    document.querySelector('#collapse svg')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    document.querySelector<HTMLElement>('.bottom')!.click();
     press({ key: 'Escape' }, document.getElementById('free')!); // above the page
     show('overlay');
     press({ key: 'Escape' }, document.getElementById('in-dialog')!);
@@ -385,7 +309,7 @@ describe('opening and closing', () => {
     layer.style.display = '';
     const heard = onDocument(['keydown']);
     press({ key: 'Escape' });
-    press({ key: 'Escape' }, root().querySelector('h1')!);
+    press({ key: 'Escape' }, pickedTab()!);
     press({ key: 'Escape' }, document.getElementById('collapse')!);
     expect(heard).toHaveLength(6);
     expect(page()).not.toBeNull();
@@ -409,85 +333,35 @@ describe('opening and closing', () => {
     expect(page() === null).toBe(closes);
   });
 
-  it('ignores Alt+H and Alt+A that repeat because the keys are held down', async () => {
-    altH();
+  it('ignores Alt+S that repeats because the key is held down', async () => {
+    altS();
     const heard = onDocument(['keydown']);
-    for (let i = 0; i < 3; i += 1) expect(altH({ repeat: true }).defaultPrevented).toBe(true);
+    for (let i = 0; i < 3; i += 1) expect(altS({ repeat: true }).defaultPrevented).toBe(true);
     expect(page()).not.toBeNull();
-    altH();
-    for (let i = 0; i < 2; i += 1) altH({ repeat: true });
+    altS();
+    for (let i = 0; i < 2; i += 1) altS({ repeat: true });
     expect(page()).toBeNull();
     expect(heard).toEqual([]);
-    altA();
-    press({ key: 'a', code: 'KeyA', altKey: true, repeat: true });
-    expect(folderModal()).not.toBeNull();
     await settle();
-  });
-
-  it('finds its place once the sidebar appears', async () => {
-    const sidebar = document.getElementById('sidebar')!;
-    const parent = sidebar.parentElement!;
-    sidebar.remove();
-    await open();
-    expect(page()!.style.left).toBe('0px');
-    sidebar.getBoundingClientRect = () => new DOMRect(0, 40, 200, 700);
-    parent.prepend(sidebar);
-    vi.advanceTimersByTime(1000);
-    expect([page()!.style.left, page()!.style.top]).toEqual(['200px', '40px']);
-  });
-
-  it('closes with one warning and stops watching when it cannot find its place', async () => {
-    const broken = vi.spyOn(document.getElementById('sidebar')!, 'getBoundingClientRect').mockImplementation(() => {
-      throw new Error('no layout');
-    });
-    await open();
-    window.dispatchEvent(new Event('resize'));
-    vi.advanceTimersByTime(3000);
-    broken.mockRestore();
-    expect(page()).toBeNull();
-    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('leaves Alt+A alone while typing in its search', async () => {
     await open();
     const event = new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', altKey: true, bubbles: true, cancelable: true, composed: true });
-    Object.defineProperty(event, 'target', { value: page() }); // what a browser shows outside the Shadow Root; happy-dom does not
+    Object.defineProperty(event, 'target', { value: document.querySelector(PAGE) }); // what a browser shows outside the Shadow Root; happy-dom does not
     root().querySelector('input')!.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
     expect(page()).not.toBeNull();
-    expect(folderModal()).toBeNull();
   });
 
-  it('moves focus to the heading and gives it back', async () => {
+  it('moves focus to the picked tab and gives it back', async () => {
     const node = document.getElementById('node')!;
     node.focus();
     await open();
-    expect(document.activeElement).toBe(page());
-    expect(root().activeElement!.tagName).toBe('H1');
+    expect(document.activeElement).toBe(document.querySelector(PAGE));
+    expect(shadow().activeElement).toBe(pickedTab());
     press({ key: 'Escape' });
     expect(document.activeElement).toBe(node);
-
-    await open();
-    const link = document.getElementById('home')!;
-    link.focus(); // what pressing the mouse on it does
-    link.click();
-    expect(page()).toBeNull();
-    expect(document.activeElement).toBe(link);
-  });
-
-  it('changes places with the Folder Modal', async () => {
-    altA();
-    await settle();
-    expect(folderModal()).not.toBeNull();
-    await open();
-    expect(folderModal()).toBeNull();
-    expect(page()).not.toBeNull();
-    altA();
-    await settle();
-    expect(page()).toBeNull();
-    expect(folderModal()).not.toBeNull();
-    press({ key: 'Escape' });
-    expect(folderModal()).toBeNull();
   });
 
   it('closes before it opens a workflow', async () => {
@@ -512,7 +386,7 @@ describe('loading', () => {
     expect(calls).toEqual([]);
     await open();
     expect(reads()).toBe(1);
-    expect(text()).toContain('times in UTC');
+    expect(text()).toContain('Times in UTC');
   });
 
   it('refreshes once and reads triggers once per opening', async () => {
@@ -521,7 +395,7 @@ describe('loading', () => {
       expect(calls.filter((c) => c.endsWith('/bootstrap'))).toHaveLength(i);
       expect(reads()).toBe(i);
       expect(calls.filter((c) => c.endsWith('/settings'))).toHaveLength(i);
-      altH();
+      altS();
     }
   });
 
@@ -545,7 +419,7 @@ describe('loading', () => {
     const { closed, release } = gate();
     before = (call) => (call.endsWith('nodes') ? closed : undefined);
     await open();
-    altH();
+    altS();
     release();
     await settle();
     expect(page()).toBeNull();
@@ -562,7 +436,7 @@ describe('loading', () => {
     };
     flows[0] = { ...edited(), versionId: 'v1', versions: { v1: at(10) } };
     await open(); // its answer, 10:00, is held back
-    altH();
+    altS();
     flows[0] = { ...edited(), versionId: 'v1', versions: { v1: at(9) } };
     await open();
     release();
@@ -599,17 +473,17 @@ describe('the time zone of n8n', () => {
     expect(text()).not.toContain('times in');
     before = () => {};
     await click(tryAgain());
-    expect(text()).toContain('Schedules, times in UTC');
+    expect(text()).toContain('Schedules Times in UTC');
     expect(row()).toBeDefined();
   });
 
   it('keeps the zone that is known when it cannot be read again', async () => {
     zone = 'Asia/Tokyo';
     await open();
-    altH();
+    altS();
     before = refuse('/settings', 502);
     await open();
-    expect(text()).toContain('Schedules, times in Asia/Tokyo');
+    expect(text()).toContain('Schedules Times in Asia/Tokyo');
     expect(alerts()).toEqual([]);
   });
 
@@ -617,7 +491,7 @@ describe('the time zone of n8n', () => {
     zone = 'Europe/Nowhere';
     await open();
     const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    expect(text()).toContain(`Schedules, times in ${own}. This browser does not know Europe/Nowhere.`);
+    expect(text()).toContain(`Schedules Times in ${own}. This browser does not know Europe/Nowhere.`);
     expect(alerts()).toEqual([]);
   });
 });
@@ -726,7 +600,7 @@ describe('switching', () => {
 
   it('shows and publishes the draft of a workflow that was switched off elsewhere', async () => {
     await open();
-    altH();
+    altS();
     flows[0]!.activeVersionId = null;
     vi.setSystemTime(TEN);
     await open();
@@ -738,10 +612,11 @@ describe('switching', () => {
   it('forgets the version once the workflow was seen switched on, even with the page closed', async () => {
     await open();
     await click(toggle());
-    altH();
+    altS();
     flows[0]!.activeVersionId = 'v2'; // published in the editor
-    altA();
+    altA(); // the Workflow tab, whose opening reads the list
     await settle();
+    altA();
     flows[0]!.activeVersionId = null; // and switched off there
     flows[0]!.versionId = 'v3';
     flows[0]!.versions.v3 = at(9);
@@ -916,7 +791,7 @@ describe('switching', () => {
     expect(alerts().join()).toContain('Refused with 403');
     flows[0]!.activeVersionId = null;
     before = () => {};
-    altH();
+    altS();
     await open();
     expect(isOff()).toBe(true); // at 09:00
     await click(toggle());
@@ -940,7 +815,7 @@ describe('switching', () => {
   it('keeps the version after the tab and the browser are closed', async () => {
     await open();
     await click(toggle());
-    altH();
+    altS();
     storage('sessionStorage');
     reload();
     await open();
@@ -1001,7 +876,7 @@ describe('switching', () => {
     flows[0]!.versionId = 'v3';
     flows[0]!.versions.v3 = at(10);
     vi.setSystemTime(TEN);
-    altH();
+    altS();
     await open();
     expect(isOff()).toBe(true); // at the draft's 10:00
     await click(toggle());
@@ -1089,15 +964,14 @@ describe('switching', () => {
   };
 
   it('does not publish a draft when another tab switched the version on and it was switched off elsewhere', async () => {
-    await open();
-    await click(toggle());
-    const mine = document.querySelector(ENTRY);
     const other = startPlugin(); // the other tab, on the same localStorage
     onTestFinished(() => other.destroy());
-    const theirs = [...document.querySelectorAll(ENTRY)].find((e) => e !== mine)!;
-    await click(theirs.shadowRoot!.querySelector('button')!);
-    const theirPage = document.querySelectorAll(PAGE)[1]!.shadowRoot!;
-    await click(theirPage.querySelector<HTMLElement>('li.ch-lane [role="switch"]')!);
+    await open(); // in both tabs
+    await click(toggle());
+    saved(); // the other tab sees it off
+    await settle();
+    const theirs = document.querySelectorAll(PAGE)[1]!.shadowRoot!;
+    await click(theirs.querySelector<HTMLElement>('[data-testid="fm-schedule-page"] li.ch-lane [role="switch"]')!);
     expect(posts().at(-1)).toContain('"versionId":"v1"');
     expect(ids()).toEqual([]);
     flows[0]!.activeVersionId = null; // in the editor of n8n
@@ -1277,7 +1151,7 @@ describe('switching', () => {
   it('forgets the version when the workflow is published in the editor', async () => {
     await open();
     await click(toggle());
-    altH();
+    altS();
     for (const odd of [undefined, null, 'a', {}, { workflowId: 5 }, { workflowId: 'other' }]) runHook('workflow', 'published', odd);
     runHook('workflow', 'published', { workflowId: 'a', versionId: 'v3' });
     runHook('workflow', 'unpublished', { workflowId: 'a' });
@@ -1319,7 +1193,7 @@ describe('switching', () => {
       throw 403;
     };
     await click(toggle());
-    altH();
+    altS();
     if (again) await open();
     expect(warn).not.toHaveBeenCalled();
     release();
@@ -1380,7 +1254,7 @@ describe('keys', () => {
   it('lets no key or paste inside the hub reach a listener on document', async () => {
     await open();
     const heard = onDocument(TYPES);
-    const targets = [root().querySelector('input')!, root().querySelector('h1')!, page()!, document.body];
+    const targets = [root().querySelector('input')!, pickedTab()!, document.querySelector<HTMLElement>(PAGE)!, document.body];
     const events = targets.flatMap(all);
     expect(heard).toEqual([]);
     expect(events.some((e) => e.defaultPrevented)).toBe(false);
@@ -1391,8 +1265,8 @@ describe('keys', () => {
       expect(events.some((e) => e.defaultPrevented), id).toBe(false);
     }
     show('popup', false);
-    // ArrowDown is for menus, and all() presses it on the two menu items
-    expect(heard).toEqual(['keydown in capture ArrowDown', 'keydown ArrowDown', 'keydown in capture ArrowDown', 'keydown ArrowDown']);
+    // ArrowDown is for menus, and all() presses it on the menu item above the window. n8n's sidebar is covered.
+    expect(heard).toEqual(['keydown in capture ArrowDown', 'keydown ArrowDown']);
     heard.length = 0;
     press({ key: 'Escape' }); // the key that closes it is not for n8n either
     expect(page()).toBeNull();
@@ -1403,8 +1277,7 @@ describe('keys', () => {
 
   it('marks the page the way n8n marks places without canvas shortcuts', async () => {
     await open();
-    expect(page()!.classList.contains('ignore-key-press-canvas')).toBe(true);
-    expect(page()!.getAttribute('tabindex')).toBe('-1');
+    expect(document.querySelector(PAGE)!.classList.contains('ignore-key-press-canvas')).toBe(true);
   });
 
   it('keeps its own keys working', async () => {
@@ -1456,30 +1329,16 @@ describe('keys', () => {
     expect(heard).toHaveLength(32);
   });
 
-  it('keeps Enter and Space on the sidebar entry from n8n, with the page open or closed', async () => {
-    const heard = onDocument(['keydown', 'keyup']);
-    for (const isOpen of [false, true]) {
-      if (isOpen) await open();
-      for (const key of ['Enter', ' ']) {
-        for (const type of ['keydown', 'keyup']) expect(press({ key }, entry(), type).defaultPrevented).toBe(false);
-      }
-      expect(heard).toEqual([]);
-    }
-    altH();
-    press({ key: 'd' }, entry());
-    expect(heard).toEqual(['keydown in capture d', 'keydown d']);
-  });
-
   it('gives n8n the release of a key that it saw go down before the page opened', async () => {
     const heard = onDocument(['keydown', 'keyup']);
     const control = { key: 'Control', code: 'ControlLeft' };
     const space = { key: ' ', code: 'Space' };
     press(control);
     press(space);
-    await click(entry());
+    await open();
     heard.length = 0;
-    press(control, root().querySelector('h1')!, 'keyup');
-    press(space, entry(), 'keyup');
+    press(control, pickedTab()!, 'keyup');
+    press(space, document.body, 'keyup');
     expect(heard).toEqual(['keyup in capture Control', 'keyup Control', 'keyup in capture  ', 'keyup  ']);
     heard.length = 0;
     for (const type of ['keydown', 'keyup']) press(control, document.body, type);
@@ -1494,9 +1353,9 @@ describe('a key that is held down while the page opens', () => {
   ])('is released for n8n, which hears no repeats of it: "%s"', async (key, code) => {
     const heard = onDocument(['keydown', 'keyup']);
     press({ key, code });
-    await click(entry());
+    await open();
     heard.length = 0;
-    const title = root().querySelector('h1')!;
+    const title = pickedTab()!;
     for (let i = 0; i < 2; i += 1) press({ key, code, repeat: true }, title);
     press({ key, code }, title, 'keyup');
     expect(heard).toEqual([`keyup in capture ${key}`, `keyup ${key}`]);
@@ -1505,38 +1364,14 @@ describe('a key that is held down while the page opens', () => {
 
 describe('keyboard focus', () => {
   const el = (id: string) => document.getElementById(id)!;
-  const inPage = () => (document.activeElement === page() ? root().activeElement : null);
+  const inPage = () => (document.activeElement === document.querySelector(PAGE) ? shadow().activeElement : null);
   const search = () => root().querySelector<HTMLElement>('input')!;
   /** What the browser does with Tab: the key goes down, focus moves, the key comes up. */
   const tab = (to: HTMLElement, shiftKey = false) => {
-    const from = page()?.shadowRoot!.activeElement ?? document.activeElement!;
-    press({ key: 'Tab', code: 'Tab', shiftKey }, from);
-    to.focus();
+    const from = (document.activeElement === document.querySelector(PAGE) && shadow().activeElement) || document.activeElement!;
+    if (!press({ key: 'Tab', code: 'Tab', shiftKey }, from).defaultPrevented) to.focus();
     press({ key: 'Tab', code: 'Tab', shiftKey }, document.activeElement!, 'keyup');
   };
-
-  it('goes from the page back to the sidebar entry, and not to something behind the page', async () => {
-    await open();
-    tab(el('field'), true);
-    expect(document.activeElement).toBe(document.querySelector(ENTRY));
-    expect(document.querySelector(ENTRY)!.shadowRoot!.activeElement).toBe(entry());
-  });
-
-  it('stays in the page when there is no sidebar entry to go back to', async () => {
-    el('sidebar').remove();
-    await open();
-    search().focus();
-    tab(el('node'), true);
-    expect(inPage()!.tagName).toBe('H1');
-  });
-
-  it('goes from the sidebar to the heading of the page', async () => {
-    await open();
-    search().focus();
-    el('home').focus();
-    tab(el('node'));
-    expect(inPage()!.tagName).toBe('H1');
-  });
 
   it.each([false, true])('returns to where it was when n8n moves it by script (a dialog is open: %s)', async (isOpen) => {
     await open();
@@ -1550,22 +1385,28 @@ describe('keyboard focus', () => {
     expect(inPage()).toBe(search());
   });
 
-  it('goes to the heading when the place where it was is gone', async () => {
+  it('goes from n8n\'s sidebar back into the window', async () => {
+    await open();
+    search().focus();
+    el('home').focus();
+    expect(inPage()).toBe(search());
+  });
+
+  it('goes to the picked tab when the place where it was is gone', async () => {
     await open();
     toggle().focus();
     flows = [];
     saved();
     await settle();
     el('node').focus();
-    expect(inPage()!.tagName).toBe('H1');
+    expect(inPage()).toBe(pickedTab());
   });
 
-  it("stays in n8n's sidebar, toasts, open dialogs and menus", async () => {
+  it("stays in n8n's toasts, open dialogs and menus", async () => {
     await open();
-    el('home').getBoundingClientRect = () => new DOMRect(0, 2000, 200, 30); // scrolled out of sight
     el('tiny').getBoundingClientRect = () => new DOMRect(); // a checkbox that n8n draws itself
     show('overlay');
-    for (const id of ['collapse', 'home', 'undo', 'free', 'in-dialog', 'tiny']) {
+    for (const id of ['undo', 'free', 'in-dialog', 'tiny']) {
       for (const move of [() => el(id).focus(), () => tab(el(id)), () => tab(el(id), true)]) {
         search().focus();
         move();
@@ -1606,9 +1447,9 @@ describe('keyboard focus', () => {
     expect(pulls).toBeLessThan(5);
   });
 
-  it('gives n8n no key from a field behind the page, and Escape and Alt+H still work there', async () => {
+  it('gives n8n no key from a field behind the page, and Escape and Alt+S still work there', async () => {
     const heard = onDocument(['keydown', 'keyup']);
-    for (const close of [() => press({ key: 'Escape' }, el('field')), () => altH({}, el('field'))]) {
+    for (const close of [() => press({ key: 'Escape' }, el('field')), () => altS({}, el('field'))]) {
       await open();
       press({ key: 'x' }, el('field'));
       press({ key: 'x' }, el('field'), 'keyup');
@@ -1620,14 +1461,14 @@ describe('keyboard focus', () => {
 
   it('is left alone while the page is closed', async () => {
     await open();
-    altH();
+    altS();
     tab(el('node'));
     expect(document.activeElement).toBe(el('node'));
   });
 });
 
 describe('what surrounds the page', () => {
-  it('follows the theme of n8n, in the page and in the Folder Modal', async () => {
+  it('follows the theme of n8n, in the window and on the Schedule page', async () => {
     // The one of happy-dom stops when its callback is garbage collected, so it would fail now and then
     const watched: { observer: object; node: Node; filter?: string[]; run: () => void }[] = [];
     vi.stubGlobal('MutationObserver', class {
@@ -1644,7 +1485,7 @@ describe('what surrounds the page', () => {
     };
     const themes = () => [
       document.querySelector('[data-n8n-folder-portal-host]')!.getAttribute('data-theme'),
-      page()?.shadowRoot!.querySelector('.ch-root')!.getAttribute('data-theme'),
+      page()?.querySelector('.ch-root')!.getAttribute('data-theme'),
     ];
     await setTheme('dark');
     expect(themes()).toEqual(['dark', undefined]);
@@ -1657,42 +1498,39 @@ describe('what surrounds the page', () => {
     await setTheme('light');
     expect(themes()).toEqual(['light', 'light']);
     document.body.removeAttribute('data-theme');
-    altH();
+    altS();
     plugin.destroy();
     expect(watched).toEqual([]);
   });
 
-  it('follows the sidebar when the window changes its size', async () => {
-    await open();
-    document.getElementById('sidebar')!.getBoundingClientRect = () => new DOMRect(0, 0, 64, 700);
-    window.dispatchEvent(new Event('resize'));
-    expect(page()!.style.left).toBe('64px');
-  });
-
   it('hides the Mascot while it is open', async () => {
     const mascot = () => document.querySelector<HTMLElement>('[data-n8n-mascot-host]')!;
-    altH();
+    altS();
     expect(mascot().hasAttribute('data-away')).toBe(true);
-    altH();
+    altS();
     expect(mascot().hasAttribute('data-away')).toBe(false);
   });
 });
 
 describe('when something breaks', () => {
-  it('closes itself and leaves the Folder Modal working when the page throws', async () => {
+  it('keeps the window open and shows Try again on its tab when the page throws', async () => {
     const broken = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockImplementation(() => {
       throw new Error('broken');
     });
     await open();
-    expect(page()).toBeNull();
+    expect(page()).not.toBeNull();
+    expect(page()!.textContent).toContain('This page stopped after an error.');
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(entry().getAttribute('aria-current')).toBeNull();
-    broken.mockRestore();
+    expect(warn.mock.calls[0]![0]).not.toContain('Graceful Fallback');
     altA();
     await settle();
     expect(folderModal()).not.toBeNull();
-    press({ key: 'Escape' });
-    await open();
+    expect(shadow().querySelector('[data-testid="fm-embedded-view"]')).not.toBeNull();
+    broken.mockRestore();
+    altS();
+    await settle();
+    [...page()!.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!.click();
+    await settle();
     expect(row()).toBeDefined();
   });
 
@@ -1700,9 +1538,9 @@ describe('when something breaks', () => {
     await open();
     plugin.triggerFallback('test');
     vi.advanceTimersByTime(5000);
-    altH();
+    altS();
     await settle();
-    expect(document.querySelector(`${ENTRY}, ${PAGE}`)).toBeNull();
+    expect(document.querySelector(PAGE)).toBeNull();
     const heard = onDocument(['keydown']);
     press({ key: 'd' });
     expect(heard).toHaveLength(2);

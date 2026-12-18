@@ -1,5 +1,7 @@
+import { Component, type ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { FolderModalController, FolderModalSnapshot } from '../domain/folder-modal-controller.js';
+import type { FolderModalController, FolderModalSnapshot, HubTab } from '../domain/folder-modal-controller.js';
+import { ScheduleTabView, type ScheduleTab } from '../hub/command-hub.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import { BulkOrganizerModal } from './BulkOrganizerModal.js';
 import { EmbeddedFolderView } from './EmbeddedFolderView.js';
@@ -9,13 +11,44 @@ import { createLayers, Dialog, LayersContext, type Layers } from './layers.js';
 import { SmartGroupModal } from './SmartGroupModal.js';
 import { WorkflowActionMenu, type MenuAnchor } from './WorkflowActionMenu.js';
 
-type HubTabId = 'workflow';
 /** The tab row has room for four: Workflow, Schedule, Form & Webhook, Dashboard. A tab shows only when its page works. */
-const HUB_TABS: Array<{ id: HubTabId; label: string; key: string }> = [{ id: 'workflow', label: 'Workflow', key: 'Alt+A' }];
+const HUB_TABS: Array<{ id: HubTab; label: string; key: string }> = [
+  { id: 'workflow', label: 'Workflow', key: 'Alt+A' },
+  { id: 'schedule', label: 'Schedule', key: 'Alt+S' },
+];
+
+/** An error while a page is drawn stays on its tab, with Try again. */
+class PageBoundary extends Component<{ onRetry(): void; children: ComponentChildren }, { failed: boolean }> {
+  static getDerivedStateFromError = () => ({ failed: true });
+  componentDidCatch(err: unknown) {
+    console.warn('[n8n-manager-folder] A page of the Command Hub stopped after an error:', err);
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div class="fm-page-failed">
+        <div class="fm-banner" role="alert">
+          <span>This page stopped after an error.</span>
+          <button
+            type="button"
+            class="fm-btn fm-btn-sm"
+            onClick={() => {
+              this.setState({ failed: false });
+              this.props.onRetry();
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+}
 
 interface PortalRootProps {
   snapshot: FolderModalSnapshot;
   controller: FolderModalController;
+  schedule?: ScheduleTab; // tests that draw the window alone leave it out
   layers?: Layers; // tests that draw the window alone leave it out
 }
 
@@ -136,7 +169,7 @@ function TagsEditorModal({
   );
 }
 
-export function PortalRoot({ snapshot, controller, layers: given }: PortalRootProps) {
+export function PortalRoot({ snapshot, controller, schedule, layers: given }: PortalRootProps) {
   const [own] = useState(createLayers);
   const layers = given ?? own;
   const { modal } = snapshot;
@@ -148,7 +181,22 @@ export function PortalRoot({ snapshot, controller, layers: given }: PortalRootPr
 
   const tabRef = useRef<HTMLButtonElement>(null);
   const focusBefore = useRef<HTMLElement | null>(null);
-  const pickedTab: HubTabId = 'workflow';
+  const pickedTab = snapshot.hubTab;
+  const tabs = HUB_TABS.filter((t) => t.id !== 'schedule' || schedule);
+  // A page is drawn from the first time it comes to the front in an opening, and then kept, so that it keeps its state
+  const drawn = useRef(new Set<HubTab>());
+  if (!snapshot.modalOpen) drawn.current.clear();
+  else drawn.current.add(pickedTab);
+  const isDrawn = (tab: HubTab) => drawn.current.has(tab);
+
+  const onTabKey = (e: KeyboardEvent) => {
+    const at = tabs.findIndex((t) => t.id === pickedTab);
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (to === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    controller.pickHubTab(tabs[(to + tabs.length) % tabs.length]!.id);
+    tabRef.current?.focus();
+  };
 
   useLayoutEffect(() => {
     layers.setHome(() => tabRef.current?.focus({ preventScroll: true }));
@@ -278,7 +326,7 @@ export function PortalRoot({ snapshot, controller, layers: given }: PortalRootPr
         >
           <div
             ref={windowRef}
-            class="fm-hub-modal"
+            class={`fm-hub-modal is-${pickedTab}`}
             role="dialog"
             aria-modal="true"
             aria-label="Command Hub"
@@ -304,8 +352,8 @@ export function PortalRoot({ snapshot, controller, layers: given }: PortalRootPr
             />
             <div class="fm-hub-stack">
               <div class="fm-hub-frame" data-testid="fm-hub-frame">
-                <div class="fm-hub-tabs" role="tablist" aria-label="Pages">
-                  {HUB_TABS.map((tab) => (
+                <div class="fm-hub-tabs" role="tablist" aria-label="Pages" onKeyDown={onTabKey}>
+                  {tabs.map((tab) => (
                     <button
                       key={tab.id}
                       ref={tab.id === pickedTab ? tabRef : undefined}
@@ -317,6 +365,7 @@ export function PortalRoot({ snapshot, controller, layers: given }: PortalRootPr
                       aria-controls={`fm-page-${tab.id}`}
                       tabIndex={tab.id === pickedTab ? 0 : -1}
                       title={`${tab.label} (${tab.key})`}
+                      onClick={() => controller.pickHubTab(tab.id)}
                     >
                       {tab.label}
                     </button>
@@ -336,17 +385,38 @@ export function PortalRoot({ snapshot, controller, layers: given }: PortalRootPr
                 </div>
               </div>
               <div
-                class="fm-hub-main fm-hub-sheet"
-                role="tabpanel"
-                id={`fm-page-${pickedTab}`}
-                aria-labelledby={`fm-tab-${pickedTab}`}
+                class={`fm-hub-main fm-hub-sheet is-${pickedTab}`}
                 data-testid="fm-embedded-view-pane"
               >
-                <EmbeddedFolderView
-                  snapshot={snapshot}
-                  controller={controller}
-                  onOpenWorkflowMenu={handleOpenWorkflowMenu}
-                />
+                <div
+                  class="fm-hub-page"
+                  role="tabpanel"
+                  id="fm-page-workflow"
+                  aria-labelledby="fm-tab-workflow"
+                  hidden={pickedTab !== 'workflow'}
+                >
+                  <PageBoundary onRetry={() => void controller.refreshData()}>
+                    <EmbeddedFolderView
+                      snapshot={snapshot}
+                      controller={controller}
+                      onOpenWorkflowMenu={handleOpenWorkflowMenu}
+                    />
+                  </PageBoundary>
+                </div>
+                {schedule && isDrawn('schedule') && (
+                  <div
+                    class="fm-hub-page"
+                    role="tabpanel"
+                    id="fm-page-schedule"
+                    aria-labelledby="fm-tab-schedule"
+                    data-testid="fm-schedule-page"
+                    hidden={pickedTab !== 'schedule'}
+                  >
+                    <PageBoundary onRetry={() => schedule.reload()}>
+                      <ScheduleTabView schedule={schedule} />
+                    </PageBoundary>
+                  </div>
+                )}
               </div>
             </div>
           </div>
