@@ -1,7 +1,7 @@
 // What lies open in the folder window, and the one place that decides what Escape closes.
 import { createContext, type ComponentChildren } from 'preact';
 import { useContext, useLayoutEffect, useRef } from 'preact/hooks';
-import type { FolderModalController } from '../domain/folder-modal-controller.js';
+import type { CommandHubController } from '../domain/command-hub-controller.js';
 
 export interface Layers {
   /** Registers an open rename or new folder field. Returns the call that unregisters it. */
@@ -10,7 +10,7 @@ export interface Layers {
   setHome(focus: (() => void) | null): void;
   focusHome(): void;
   /** Closes one thing: a dialog, then the workflow menu, then the newest field, then the window. False when nothing was open. */
-  closeOne(controller: FolderModalController): boolean;
+  closeOne(controller: CommandHubController): boolean;
 }
 
 export function createLayers(): Layers {

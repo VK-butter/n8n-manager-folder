@@ -85,7 +85,7 @@ describe('startPlugin lazy data fetching', () => {
     vi.restoreAllMocks();
   });
 
-  it('defers folder/workflow/dependency API fetches until the Folder Modal opens', async () => {
+  it('defers folder/workflow/dependency API fetches until the Command Hub opens', async () => {
     const requestedUrls: string[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

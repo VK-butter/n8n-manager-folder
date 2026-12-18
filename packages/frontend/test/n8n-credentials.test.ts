@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { N8nRestClient } from '../src/host/n8n-client.js';
 import type { CredentialAssetInfo, RelationGraphResult } from '../src/domain/relation-graph.js';
 import {
-  FolderModalController,
+  CommandHubController,
   type FolderServicePort,
   type N8nHostPort,
-} from '../src/domain/folder-modal-controller.js';
+} from '../src/domain/command-hub-controller.js';
 import { DEFAULT_PREFS } from '../src/host/prefs.js';
 import { EmbeddedFolderView } from '../src/ui/EmbeddedFolderView.js';
 import { IsometricRelationMap } from '../src/ui/IsometricRelationMap.js';
@@ -490,7 +490,7 @@ describe('IsometricRelationMap native icon rendering & error fallback (#23)', ()
     };
 
     let prefs = { ...DEFAULT_PREFS };
-    const controller = new FolderModalController({
+    const controller = new CommandHubController({
       folderService,
       n8nHost,
       prefsStorage: {

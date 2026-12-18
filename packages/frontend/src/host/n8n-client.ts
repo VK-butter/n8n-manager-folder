@@ -1,4 +1,4 @@
-import type { N8nHostPort } from '../domain/folder-modal-controller.js';
+import type { N8nHostPort } from '../domain/command-hub-controller.js';
 import type {
   CredentialAssetInfo,
   CredentialResourceCategory,

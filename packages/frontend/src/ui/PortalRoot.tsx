@@ -1,6 +1,6 @@
 import { Component, type ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { FolderModalController, FolderModalSnapshot, HubTab } from '../domain/folder-modal-controller.js';
+import type { CommandHubController, CommandHubSnapshot, HubTab } from '../domain/command-hub-controller.js';
 import { ScheduleTabView, type ScheduleTab } from '../hub/command-hub.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import { BulkOrganizerModal } from './BulkOrganizerModal.js';
@@ -47,8 +47,8 @@ class PageBoundary extends Component<{ onRetry(): void; banner?: ComponentChildr
 }
 
 interface PortalRootProps {
-  snapshot: FolderModalSnapshot;
-  controller: FolderModalController;
+  snapshot: CommandHubSnapshot;
+  controller: CommandHubController;
   schedule?: ScheduleTab; // tests that draw the window alone leave it out
   layers?: Layers; // tests that draw the window alone leave it out
   launcherHidden?: boolean; // on the sign-in and set-up pages, like the Mascot
@@ -457,7 +457,7 @@ export function PortalRoot({ snapshot, controller, schedule, layers: given, laun
       )}
 
       {modal.kind === 'delete-folder' && (
-        <Dialog data-testid="fm-delete-folder-modal" onClose={() => controller.closeModal()}>
+        <Dialog data-testid="fm-delete-folder-dialog" onClose={() => controller.closeModal()}>
             <h3 style={{ margin: 0 }}>Delete Managed Folder “{modal.folder.name}”?</h3>
             {snapshot.error && (
               <ErrorBanner

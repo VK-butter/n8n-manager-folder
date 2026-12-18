@@ -87,7 +87,7 @@ export interface TreeNode {
   subtreeCount: number;
 }
 
-export type FolderModalModalState =
+export type CommandHubDialogState =
   | { kind: 'none' }
   | { kind: 'bulk-organizer' }
   | { kind: 'smart-group'; editing?: SmartGroup }
@@ -103,7 +103,7 @@ export interface BreadcrumbItem {
 
 export type HubTab = 'workflow' | 'schedule';
 
-export interface FolderModalSnapshot {
+export interface CommandHubSnapshot {
   loading: boolean;
   busyAction: string | null;
   error: string | null;
@@ -126,7 +126,7 @@ export interface FolderModalSnapshot {
   hubTab: HubTab; // the picked tab of the Command Hub; not stored
   mascotFallback: boolean;
   prefs: ViewPreferences;
-  modal: FolderModalModalState;
+  modal: CommandHubDialogState;
   loadError: string | null; // why the last refresh failed; `error` is also about other actions, and silent on a 401
 
   // Derived view state
@@ -229,11 +229,11 @@ interface RawState {
   hubTab: HubTab; // the picked tab of the Command Hub; not stored
   mascotFallback: boolean;
   prefs: ViewPreferences;
-  modal: FolderModalModalState;
+  modal: CommandHubDialogState;
   loadError: string | null;
 }
 
-export interface FolderModalControllerOptions {
+export interface CommandHubControllerOptions {
   folderService: FolderServicePort;
   n8nHost: N8nHostPort;
   prefsStorage: PrefsPort;
@@ -244,7 +244,7 @@ export interface FolderModalControllerOptions {
   onRefreshed?: (readFrom: number) => void; // readFrom: when the reading of the new data began
 }
 
-function computeSnapshot(raw: RawState): FolderModalSnapshot {
+function computeSnapshot(raw: RawState): CommandHubSnapshot {
   const foldersById = new Map(raw.folders.map((f) => [f.id, f]));
   const workflowsById = new Map(raw.workflows.map((w) => [w.id, w]));
   const assignmentsByWorkflow = new Map(raw.assignments.map((a) => [a.workflowId, a.folderId]));
@@ -408,14 +408,14 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
   };
 }
 
-export class FolderModalController {
+export class CommandHubController {
   private raw: RawState;
-  private snapshot: FolderModalSnapshot;
-  private listeners = new Set<(snapshot: FolderModalSnapshot) => void>();
+  private snapshot: CommandHubSnapshot;
+  private listeners = new Set<(snapshot: CommandHubSnapshot) => void>();
   private loadingPromise: Promise<void> | null = null;
   private loadAgain = false;
 
-  constructor(private readonly opts: FolderModalControllerOptions) {
+  constructor(private readonly opts: CommandHubControllerOptions) {
     this.raw = {
       loading: false,
       busyAction: null,
@@ -453,11 +453,11 @@ export class FolderModalController {
     this.snapshot = computeSnapshot(this.raw);
   }
 
-  getSnapshot(): FolderModalSnapshot {
+  getSnapshot(): CommandHubSnapshot {
     return this.snapshot;
   }
 
-  subscribe(listener: (snapshot: FolderModalSnapshot) => void): () => void {
+  subscribe(listener: (snapshot: CommandHubSnapshot) => void): () => void {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);

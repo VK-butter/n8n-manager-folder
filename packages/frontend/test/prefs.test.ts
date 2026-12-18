@@ -3,10 +3,10 @@ import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  FolderModalController,
+  CommandHubController,
   type FolderServicePort,
   type N8nHostPort,
-} from '../src/domain/folder-modal-controller.js';
+} from '../src/domain/command-hub-controller.js';
 import {
   COLUMN_WIDTH_BOUNDS,
   DEFAULT_COLUMN_WIDTHS,
@@ -192,7 +192,7 @@ function makeUiController() {
     getWorkflowDependencies: vi.fn(async () => ({})),
   };
   let prefs = { ...DEFAULT_PREFS, columnWidths: {} };
-  const controller = new FolderModalController({
+  const controller = new CommandHubController({
     folderService,
     n8nHost,
     prefsStorage: {
@@ -205,7 +205,7 @@ function makeUiController() {
   return controller;
 }
 
-describe('Folder Modal UI resize handles & shared horizontal scroll (#21)', () => {
+describe('Command Hub resize handles & shared horizontal scroll (#21)', () => {
   let host: HTMLDivElement;
 
   beforeEach(() => {
