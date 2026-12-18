@@ -352,7 +352,7 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
   };
 
   return (
-    <aside class="fm-hub-sidebar" data-testid="fm-sidebar-tree" aria-label="Folder Navigation">
+    <aside class="fm-hub-sidebar" data-testid="fm-sidebar-tree" aria-label="Folder Panel">
       <div class="fm-sidebar-header">
         <div class="fm-brand-lockup">
           <span class="fm-mark-tile" aria-hidden="true">
@@ -360,7 +360,7 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
           </span>
           <span class="fm-brand-name">actopus</span>
         </div>
-        <span class="fm-kbd">Alt+F</span>
+        <span class="fm-kbd">Alt+A</span>
       </div>
 
       <div class="fm-sidebar-scroll">

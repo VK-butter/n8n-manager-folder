@@ -6,7 +6,7 @@ It runs as a lightweight self-contained **Folder Service** sidecar behind your e
 
 ## Actopus Floating Launcher
 
-Actopus, an animated octopus that floats in a corner of n8n, shows what the run on screen is doing, and serves as the primary button to open the **Folder Modal** (or press `Alt+F` from any page). Everything ships inside the single `plugin.js` bundle (`EXTERNAL_FRONTEND_HOOKS_URLS=/_folder-manager/plugin.js`), with a static launcher fallback if the animation guard trips:
+Actopus, an animated octopus that floats in a corner of n8n, shows what the run on screen is doing, and serves as the primary button to open the **Command Hub** window (or press `Alt+A` from any signed-in page). Everything ships inside the single `plugin.js` bundle (`EXTERNAL_FRONTEND_HOOKS_URLS=/_folder-manager/plugin.js`), with a static launcher fallback if the animation guard trips:
 
 | When | The Mascot |
 | --- | --- |
@@ -15,7 +15,7 @@ Actopus, an animated octopus that floats in a corner of n8n, shows what the run 
 | the run waits, or listens for a test webhook | thinks |
 | the run succeeds | cheers, then floats again |
 | the run fails | stays alarmed until the next run or a click |
-| you click it, or drag it | waves and opens/closes the Folder Modal, or swims to the nearest corner |
+| you click it, or drag it | waves and opens/closes the Command Hub, or swims to the nearest corner |
 
 Point at it, tap it or go to it with the keyboard (Shift+Tab from the top of the page) to get its two buttons: pause and hide. A small tab at the edge brings it back. Each browser remembers the corner and both choices, and the Mascot starts paused where the system asks for reduced motion.
 

@@ -154,7 +154,7 @@ describe('floating Mascot', () => {
     custom.cover(false);
     const body = $(custom, 'body');
 
-    expect(body.getAttribute('aria-label')).toBe('Open Actopus Folder Manager');
+    expect(body.getAttribute('aria-label')).toBe('Open the Command Hub');
     body.click();
     body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
