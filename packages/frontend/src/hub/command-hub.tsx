@@ -1,15 +1,18 @@
 // The Schedule tab of the Command Hub: what runs when. The window draws it; this module holds its data and its switches.
 import { useEffect, useState } from 'preact/hooks';
 import type { FolderModalSnapshot } from '../domain/folder-modal-controller.js';
+import { buildFolderPathLabel } from '../domain/folder-paths.js';
+import { findScopeSmartGroup, folderScopeFilter, resolveFolderScope } from '../domain/folder-scope.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import type { N8nRestClient, TriggerNode } from '../host/n8n-client.js';
 import { readScheduleRules } from './schedule-rules.js';
-import { SchedulesView, type SchedulesViewProps } from './SchedulesView.js';
-import { buildJobs, usableZone } from './week.js';
+import { SchedulesView, type ScheduleScope, type SchedulesViewProps } from './SchedulesView.js';
+import { buildJobs, usableZone, type ScheduleJob } from './week.js';
 
 export interface ScheduleTabDeps {
   n8nApi: Pick<N8nRestClient, 'listTriggers' | 'getInstanceTimezone' | 'getPublished'>;
-  shared(): Pick<FolderModalSnapshot, 'workflows' | 'folders' | 'assignments' | 'error'>;
+  shared(): Pick<FolderModalSnapshot, 'workflows' | 'folders' | 'assignments' | 'smartGroups' | 'activeView' | 'error'>;
+  clearScope(): void; // back at all workflows, in the Folder Panel too
   refreshShared(): Promise<void>; // ends after a refresh that started with or after this call; never rejects
   whenRefreshed(): Promise<void>; // ends when no refresh is running, and starts none
   switchWorkflow(workflow: WorkflowSummary, on: boolean, versionId?: string): Promise<void>;
@@ -216,6 +219,49 @@ export function createScheduleTab(deps: ScheduleTabDeps) {
 
   let opening = 0; // changes when Schedule is shown and when the window closes
 
+  /** The jobs with the folder that each workflow is in now: a move needs no new read of the triggers. */
+  let placed: { from: ScheduleJob[]; with: unknown; jobs: ScheduleJob[] } = { from: [], with: null, jobs: [] };
+  const placedJobs = () => {
+    const { assignments } = deps.shared();
+    if (placed.from !== jobs || placed.with !== assignments) {
+      const folderOf = new Map(assignments.map((a) => [a.workflowId, a.folderId]));
+      const moved = (job: ScheduleJob) => (folderOf.get(job.id) ?? null) !== job.folderId;
+      const fresh = jobs.some(moved) ? jobs.map((job) => (moved(job) ? { ...job, folderId: folderOf.get(job.id) ?? null } : job)) : jobs;
+      placed = { from: jobs, with: assignments, jobs: fresh };
+    }
+    return placed.jobs;
+  };
+
+  let scoped: { with: unknown[]; scope: ScheduleScope } = { with: [], scope: null! };
+  const scope = (): ScheduleScope => {
+    const shared = deps.shared();
+    const parts = [shared.activeView, shared.workflows, shared.folders, shared.assignments, shared.smartGroups];
+    if (parts.some((part, i) => part !== scoped.with[i])) {
+      const view = resolveFolderScope(shared.activeView, shared);
+      const inScope = folderScopeFilter(view, shared);
+      const ids = new Set(shared.workflows.filter(inScope).map((w) => w.id));
+      const name =
+        view.kind === 'all'
+          ? null
+          : view.kind === 'unassigned'
+            ? 'Unassigned'
+            : view.kind === 'folder'
+              ? buildFolderPathLabel(view.folderId, shared.folders)
+              : findScopeSmartGroup(view.groupId, shared.smartGroups)!.name;
+      scoped = {
+        with: parts,
+        scope: {
+          name,
+          key: JSON.stringify(view),
+          has: (id) => ids.has(id),
+          hidesArchived: shared.workflows.some((w) => w.isArchived && ids.has(w.id)),
+          clear: deps.clearScope,
+        },
+      };
+    }
+    return scoped.scope;
+  };
+
   return {
     /** Schedule comes to the front. The first time in an opening, it reads the triggers after the refresh of the opening. */
     show() {
@@ -255,7 +301,8 @@ export function createScheduleTab(deps: ScheduleTabDeps) {
       return () => void listeners.delete(fn);
     },
     props: (): Omit<SchedulesViewProps, 'now'> => ({
-      jobs,
+      jobs: placedJobs(),
+      scope: scope(),
       folders: deps.shared().folders,
       timeZone: shownZone(),
       unknownZone: zone && !usableZone(zone) ? zone : undefined,

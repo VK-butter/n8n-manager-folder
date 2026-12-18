@@ -59,6 +59,8 @@
 .ch-root h1:focus-visible { outline: none; } /* takes focus only so that a screen reader starts here */
 .ch-root h1 span { margin-left: 10px; font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--ink-2); }
 .ch-filters { display: flex; gap: 10px; min-width: 0; margin-left: auto; }
+.ch-root .ch-scope { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 320px; margin: 0; color: var(--ink-2); }
+.ch-scope span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-root :is(select, input) {
   height: 36px;
   padding: 0 12px;
@@ -66,7 +68,6 @@
   border-radius: 7px;
   background: var(--bg);
 }
-.ch-root select { min-width: 0; max-width: 260px; }
 .ch-root input::placeholder { color: var(--ink-2); opacity: 1; }
 .ch-search { position: relative; display: flex; align-items: center; color: var(--ink-2); }
 .ch-search svg { position: absolute; left: 11px; pointer-events: none; }
