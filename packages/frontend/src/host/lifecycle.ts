@@ -1,4 +1,4 @@
-import { h, render } from 'preact';
+import { Component, h, render, type ComponentChildren } from 'preact';
 import { mountActopusMascot, type ActopusLauncherHandle } from '@n8n-fm/mascot';
 import tokensCss from '../styles/tokens.css?inline';
 import { FolderModalController, type FolderModalSnapshot, type HubTab } from '../domain/folder-modal-controller.js';
@@ -67,6 +67,17 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 const SHORTCUTS: Record<string, HubTab | undefined> = { KeyA: 'workflow', KeyS: 'schedule' };
 
+/** An error in the frame, the Folder Panel or a dialog, whatever started the redraw. A page catches its own. */
+class WindowBoundary extends Component<{ onError(err: unknown): void; children?: ComponentChildren }, { failed: boolean }> {
+  static getDerivedStateFromError = () => ({ failed: true });
+  componentDidCatch(err: unknown) {
+    queueMicrotask(() => this.props.onError(err)); // not in the middle of the redraw that the Fallback ends
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 export function startPlugin(): HostController {
   const versionInfo = detectHostVersion();
   const nonce = readCspNonce();
@@ -75,6 +86,7 @@ export function startPlugin(): HostController {
   let portalHost: HTMLElement | null = null;
   let portalShadow: ShadowRoot | null = null;
   let mascotHandle: ActopusLauncherHandle | null = null;
+  let path = window.location.pathname; // the router tells it before the address changes
 
   const n8nApi = new N8nRestClient(versionInfo.restEndpointPrefix);
   const layers = createLayers();
@@ -118,7 +130,9 @@ export function startPlugin(): HostController {
     try {
       ensurePortalMounted();
       if (!portalShadow) return;
-      render(h(PortalRoot, { snapshot, controller, layers, schedule }), portalShadow);
+      const onError = (err: unknown) => fallback.trigger(err instanceof Error ? err.message : 'Render exception');
+      const launcherHidden = !isAuthenticatedAppPath(path);
+      render(h(WindowBoundary, { onError }, h(PortalRoot, { snapshot, controller, layers, schedule, launcherHidden })), portalShadow);
     } catch (err) {
       fallback.trigger(err instanceof Error ? err.message : 'Render exception');
     }
@@ -255,9 +269,12 @@ export function startPlugin(): HostController {
         const nextPath =
           (metadata as { to?: { path?: string } } | undefined)?.to?.path ??
           window.location.pathname;
+        path = nextPath;
         mascotHandle?.setPath(nextPath, store);
         if (controller.getSnapshot().modalOpen) {
           controller.closeHub();
+        } else {
+          renderSnapshot(controller.getSnapshot());
         }
       } catch (err) {
         fallback.trigger(err instanceof Error ? err.message : 'routeChange hook failed');
