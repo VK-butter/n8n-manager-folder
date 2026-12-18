@@ -469,6 +469,18 @@ describe('when something breaks', () => {
     expect(banner('workflow')?.textContent).toContain('A folder with that name exists.');
   });
 
+  it('keeps an error of the Workflow page off Schedule', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('/workflow-dependencies') ? new Response('{"message":"Dependencies refused"}', { status: 500 }) : server(input, init)));
+    await open();
+    expect(banner('workflow')).not.toBeNull();
+    altS();
+    await settle();
+    expect(banner('schedule')).toBeNull();
+    await refuseNewFolder();
+    expect(banner('schedule')?.textContent).toContain('A folder with that name exists.');
+  });
+
   it('shows no banner on Schedule when the shared data cannot be read', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
       String(input).includes('/bootstrap') ? new Response('{}', { status: 500 }) : server(input, init)));

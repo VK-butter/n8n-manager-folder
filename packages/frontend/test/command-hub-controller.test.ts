@@ -833,10 +833,10 @@ describe('#20 workflow row actions, MCP access, and archive-gated delete', () =>
     expect(getMcpEnabled).not.toHaveBeenCalled();
     expect(controller.getSnapshot().mcpEnabled).toBe(false);
 
-    // Opening the Command Hub hydrates mcpEnabled
+    // Opening the Command Hub hydrates mcpEnabled, in the refresh that the opening starts
     controller.openHub();
-    await controller.refreshData();
-    expect(getMcpEnabled).toHaveBeenCalled();
+    await controller.whenRefreshed();
+    expect(getMcpEnabled).toHaveBeenCalledTimes(1);
     expect(controller.getSnapshot().mcpEnabled).toBe(true);
   });
 
