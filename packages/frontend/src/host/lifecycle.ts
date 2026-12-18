@@ -177,6 +177,7 @@ export function startPlugin(): HostController {
       if (!fallback.isTriggered()) await controller.refreshData();
     },
     whenRefreshed: () => controller.whenRefreshed(),
+    clearScope: () => controller.setActiveView({ kind: 'all' }),
     switchWorkflow,
     openWorkflow: (id) => controller.openWorkflow(id),
     focusHome: () => layers.focusHome(),

@@ -4,7 +4,7 @@ import { act } from 'preact/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ManagedFolder } from '@n8n-fm/shared';
 import type { ScheduleRule } from '../src/hub/schedule-rules.js';
-import { SchedulesView, type SchedulesViewProps } from '../src/hub/SchedulesView.js';
+import { SchedulesView, type ScheduleScope, type SchedulesViewProps } from '../src/hub/SchedulesView.js';
 import { placeWeek, type ScheduleJob } from '../src/hub/week.js';
 
 vi.mock('../src/hub/week.js', async (load) => {
@@ -80,12 +80,14 @@ const search = (value: string) =>
     input.value = value;
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
-const select = () => root.querySelector<HTMLSelectElement>('select[aria-label="Folder"]')!;
-const pickFolder = (label: string) =>
-  act(() => {
-    select().value = [...select().options].find((o) => o.text === label)!.value;
-    select().dispatchEvent(new Event('change', { bubbles: true }));
-  });
+const scoped = (name: string, ids: string[], extra: Partial<ScheduleScope> = {}): ScheduleScope => ({
+  name,
+  key: name,
+  has: (id) => ids.includes(id),
+  hidesArchived: false,
+  clear: vi.fn(),
+  ...extra,
+});
 function deferred() {
   let resolve!: () => void;
   let reject!: (reason: unknown) => void;
@@ -427,35 +429,57 @@ describe('SchedulesView: tabs under the picked hour', () => {
 describe('SchedulesView: filters', () => {
   const folders = [folder('ops', 'Ops'), folder('day', 'Daily', 'ops'), folder('unassigned', 'Tricky')];
 
-  it('filters by folder, including Unassigned, and by name', () => {
-    show({
-      folders,
-      jobs: [
-        job('Root', [thu12], { folderId: 'ops' }),
-        job('Nested', [thu12], { folderId: 'day' }),
-        job('Trap', [thu12], { folderId: 'unassigned' }),
-        job('รายงานยอดขาย', [thu12]),
-        job('Loose', [thu9, broken]),
-      ],
-    });
+  it('limits the week to the scope and by name, and names the scope', () => {
+    const jobs = [
+      job('Root', [thu12], { folderId: 'ops' }),
+      job('Nested', [thu12], { folderId: 'day' }),
+      job('รายงานยอดขาย', [thu12]),
+      job('Loose', [thu9, broken]),
+    ];
+    show({ folders, jobs });
     const switches = () => byRole('switch').map(nameOf);
-    expect([...select().options].map((o) => o.text)).toEqual(['All folders', 'Ops', 'Ops / Daily', 'Tricky', 'Unassigned']);
-    pickFolder('Ops'); // like the Folder Modal, without its subfolders
-    expect(switches()).toEqual(['Run Root']);
-    expect(text(cell('Thursday 12:00'))).toBe('1');
-    expect(byRole('tab', 'Needs a look')).toEqual([]);
-    pickFolder('Unassigned');
+    expect(text(root.querySelector('.ch-scope'))).toBe('All folders');
+    expect(byRole('button', 'Clear')).toEqual([]);
+    expect(root.querySelector('select')).toBeNull();
+    show({ scope: scoped('Ops', ['id-Root', 'id-Nested']) });
+    expect(text(root.querySelector('.ch-scope'))).toBe('OpsClear');
+    expect(switches()).toEqual(['Run Nested', 'Run Root']);
+    expect(text(cell('Thursday 12:00'))).toBe('2');
+    show({ scope: scoped('Unassigned', ['id-รายงานยอดขาย', 'id-Loose']) });
     expect(switches()).toEqual(['Run รายงานยอดขาย']);
     expect(text(one('tab', 'Needs a look'))).toBe('Needs a look 1');
     search(' ยอดขาย ');
     expect(text(cell('Thursday 09:00'))).toBe('');
     expect(switches()).toEqual(['Run รายงานยอดขาย']);
-    pickFolder('All folders');
+    show({ scope: undefined });
     search('LOOSE');
     expect(pickedHour()).toBe('Thursday 09:00 1 workflow'); // moved to its next run
     search('nothing like this');
-    expect(text(one('status'))).toBe('No schedule matches. Try another name or choose all folders.');
+    expect(text(one('status'))).toBe('No schedule matches this search.');
     expect(byRole('grid')).toEqual([]);
+  });
+
+  it('clears the scope with its button', () => {
+    const scope = scoped('Ops / Daily', []);
+    show({ folders, jobs: [job('A', [thu12])], scope });
+    click(one('button', 'Clear the folder scope Ops / Daily'));
+    expect(scope.clear).toHaveBeenCalledOnce();
+  });
+
+  it('says why the week is empty', () => {
+    const jobs = [job('A', [thu12], { active: false }), job('B', [thu9], { active: false }), job('C', [thu9])];
+    show({ jobs, scope: scoped('Sales', ['id-A', 'id-B']) });
+    expect(text(one('status'))).toBe('All 2 schedules in Sales are switched off.');
+    search('b');
+    expect(text(one('status'))).toBe('All 2 schedules in Sales are switched off.'); // counted without the search
+    expect(pickedHour()).toBe('Thursday 09:00 Free, 1 switched off');
+    show({ scope: scoped('Sales', ['id-A']) });
+    search('');
+    expect(text(one('status'))).toBe('The one schedule in Sales is switched off.');
+    show({ scope: scoped('Empty', []) });
+    expect(text(one('status'))).toBe('No schedule in Empty.');
+    show({ scope: scoped('Archived', [], { hidesArchived: true }) });
+    expect(text(one('status'))).toBe('No schedule in Archived. Archived workflows are not shown here.');
   });
 
   it('finds a switched off workflow', () => {
@@ -505,7 +529,7 @@ describe('SchedulesView: filters', () => {
     show({ folders, jobs: [job('A', [thu9]), job('B', [thu12], { folderId: 'ops' })] });
     vi.mocked(placeWeek).mockClear();
     search('a');
-    pickFolder('Ops');
+    show({ scope: scoped('Ops', ['id-B']) });
     expect(placeWeek).not.toHaveBeenCalled();
   });
 
@@ -516,12 +540,14 @@ describe('SchedulesView: filters', () => {
     expect(input.getAttribute('placeholder')).toBe('Search');
   });
 
-  it('shows all folders again when the picked folder is deleted', () => {
-    show({ folders, jobs: [job('A', [thu12], { folderId: 'ops' }), job('B', [thu12])] });
-    pickFolder('Ops');
-    show({ folders: [], jobs: [job('A', [thu12]), job('B', [thu12])] });
-    expect(select().value).toBe('');
-    expect(byRole('switch').length).toBe(2);
+  it('moves the hour only when another scope is picked', () => {
+    const jobs = [job('A', [thu12]), job('B', [at('x', '0 15 * * 4')])];
+    show({ jobs, scope: scoped('Ops', ['id-B']) });
+    expect(pickedHour()).toContain('Thursday 15:00');
+    show({ scope: scoped('Ops', ['id-A', 'id-B']) }); // A entered after a refresh
+    expect(pickedHour()).toContain('Thursday 15:00');
+    show({ scope: undefined });
+    expect(pickedHour()).toContain('Thursday 12:00');
   });
 });
 
@@ -602,7 +628,7 @@ describe('SchedulesView: status', () => {
     expect(text(status)).toBe('');
     search('zzz');
     expect(one('status')).toBe(status);
-    expect(text(status)).toContain('No schedule matches.');
+    expect(text(status)).toBe('No schedule matches this search.');
     search('');
     expect(one('status')).toBe(status);
     expect(text(status)).toBe('');

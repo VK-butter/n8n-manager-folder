@@ -19,7 +19,17 @@ export interface SchedulesViewProps {
   onToggle(id: string): Promise<void>; // rejects with a readable message
   onOpen(id: string): void;
   onRetry(): void; // also moves focus, as the button goes away
+  scope?: ScheduleScope; // all folders when left out
   now?: () => Date; // for tests
+}
+
+/** The Folder Scope as the Folder Panel picked it. */
+export interface ScheduleScope {
+  name: string | null; // null: all folders
+  key: string; // changes only when another scope is picked, which moves the hour
+  has(workflowId: string): boolean;
+  hidesArchived: boolean; // it holds archived workflows, which Schedule does not show
+  clear(): void;
 }
 
 type Tab = 'always' | 'monthly' | 'unreadable';
@@ -27,9 +37,7 @@ type Failure = { id: string; place: 'hour' | 'tabs'; text: string };
 
 const MINUTE = 60_000;
 const NO_FOLDER: FolderLook = { name: 'Unassigned', path: 'Unassigned', dot: '' };
-const ALL = '';
-const UNASSIGNED = 'unassigned';
-const folderValue = (id: string) => `folder:${id}`; // the prefix keeps ids apart from the two values above
+const ALL_FOLDERS: ScheduleScope = { name: null, key: 'all', has: () => true, hidesArchived: false, clear: () => {} };
 
 /** First hour from now on that passes the test, wrapping round the week. */
 function nextHour(now: Cell, test: (cell: Cell) => boolean): Cell | null {
@@ -62,11 +70,11 @@ function nextRunText(active: boolean, next: Date | null, now: Date, timeZone: st
   return `${active ? 'Next run' : 'Next run when switched on:'} ${p.weekday} ${p.day} ${p.month}${year}, ${p.hour}:${p.minute}`;
 }
 
-function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, search, folder, keep }: {
+function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, search, scope, keep }: {
   now: () => Date;
   search: string;
-  folder: string;
-  keep: (job: ScheduleJob) => boolean; // it matches the search and the folder
+  scope: ScheduleScope;
+  keep: (job: ScheduleJob) => boolean; // it matches the search and the scope
 } & Pick<SchedulesViewProps, 'jobs' | 'folders' | 'timeZone' | 'theme' | 'onToggle' | 'onOpen'>) {
   const [clock, setClock] = useState(now);
   const [picked, setPicked] = useState<Cell | null>(null); // by the user; null follows the current hour
@@ -74,7 +82,7 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
   const [tab, setTab] = useState<Tab>('always');
   const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
   const [failures, setFailures] = useState<Failure[]>([]);
-  const filtered = Boolean(search || folder);
+  const filtered = Boolean(search || scope.name);
 
   useEffect(() => {
     const timer = setInterval(() => setClock(now()), MINUTE);
@@ -123,7 +131,7 @@ function Schedules({ jobs, folders, timeZone, theme, onToggle, onOpen, now, sear
     const listed = (c: Cell) => cells[c.day]![c.hour]!.length > 0;
     if (!filtered || listed(own)) setJumped(null);
     else setJumped(nextHour(here, (c) => counts[c.day]![c.hour]! > 0) ?? nextHour(here, listed));
-  }, [search, folder, timeZone]);
+  }, [search, scope.key, timeZone]);
 
   if (tab === 'unreadable' && shown.unreadable.length === 0) setTab('always');
 
@@ -270,24 +278,26 @@ const systemNow = () => new Date();
 export function SchedulesView(props: SchedulesViewProps): VNode {
   const { folders, status, now = systemNow } = props;
   const [query, setQuery] = useState('');
-  const [pickedFolder, setPickedFolder] = useState(ALL);
   const loaded = useRef(false);
   if (status === 'ready') loaded.current = true; // from now on, loading and errors keep the page
 
-  const options = folders.map((f) => ({ value: folderValue(f.id), label: buildFolderPathLabel(f.id, folders) }));
-  // A folder that was deleted while picked no longer filters.
-  const folder = pickedFolder === UNASSIGNED || options.some((o) => o.value === pickedFolder) ? pickedFolder : ALL;
-
+  const scope = props.scope ?? ALL_FOLDERS;
   const search = query.trim().toLowerCase();
-  const keep = useMemo(() => {
-    const ids = new Set(folders.map((f) => f.id));
-    const valueOf = (id: string | null) => (id !== null && ids.has(id) ? folderValue(id) : UNASSIGNED);
-    return (job: ScheduleJob) => (folder === ALL || folder === valueOf(job.folderId)) && job.name.toLowerCase().includes(search);
-  }, [folders, folder, search]);
+  const keep = useMemo(
+    () => (job: ScheduleJob) => scope.has(job.id) && job.name.toLowerCase().includes(search),
+    [scope, search],
+  );
+  const inScope = props.jobs.filter((job) => scope.has(job.id));
+  const where = scope.name ?? 'all folders';
   let message = '';
   if (!loaded.current && status === 'loading') message = 'Loading schedules...';
-  if (loaded.current && props.jobs.length > 0 && !props.jobs.some(keep)) {
-    message = 'No schedule matches. Try another name or choose all folders.';
+  else if (loaded.current && props.jobs.length > 0) {
+    if (inScope.length === 0) {
+      message = `No schedule in ${where}.${scope.hidesArchived ? ' Archived workflows are not shown here.' : ''}`;
+    } else if (!inScope.some(keep)) message = 'No schedule matches this search.';
+    else if (!inScope.some((job) => job.active)) {
+      message = inScope.length === 1 ? `The one schedule in ${where} is switched off.` : `All ${inScope.length} schedules in ${where} are switched off.`;
+    }
   }
 
   return (
@@ -301,13 +311,12 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
           </span>
         </h1>
         <div class="ch-filters">
-          <select aria-label="Folder" value={folder} onChange={(e) => setPickedFolder(e.currentTarget.value)}>
-            <option value={ALL}>All folders</option>
-            {options.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-            <option value={UNASSIGNED}>Unassigned</option>
-          </select>
+          <p class="ch-scope" title={scope.name ?? undefined}>
+            <span>{scope.name ?? 'All folders'}</span>
+            {scope.name && (
+              <button type="button" class="ch-btn" aria-label={`Clear the folder scope ${scope.name}`} onClick={scope.clear}>Clear</button>
+            )}
+          </p>
           <label class="ch-search">
             <Search size={15} aria-hidden="true" />
             <input type="search" placeholder="Search" aria-label="Search workflows" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
@@ -322,7 +331,8 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
           </div>
         )}
         {/* Always there: a screen reader says only what changes in an element that it knows */}
-        <p class={message && 'ch-empty ch-none'} role="status">{message}</p>
+        {/* Above the grid when all in scope are switched off; alone in its place otherwise */}
+        <p class={message && (inScope.some(keep) ? 'ch-empty' : 'ch-empty ch-none')} role="status">{message}</p>
         {loaded.current && (
           <Schedules
             jobs={props.jobs}
@@ -333,7 +343,7 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
             onOpen={props.onOpen}
             now={now}
             search={search}
-            folder={folder}
+            scope={scope}
             keep={keep}
           />
         )}
