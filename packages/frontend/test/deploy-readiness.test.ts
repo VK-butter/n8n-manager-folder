@@ -136,7 +136,7 @@ describe('startPlugin lazy data fetching', () => {
 
       expect(requestedUrls).toEqual([]);
 
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', altKey: true, bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', altKey: true, bubbles: true }));
       await new Promise((r) => setTimeout(r, 40));
 
       expect(requestedUrls).toContain('/_folder-manager/api/v1/bootstrap');

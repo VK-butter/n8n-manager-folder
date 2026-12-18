@@ -4,9 +4,10 @@ import tokensCss from '../styles/tokens.css?inline';
 import { FolderModalController, type FolderModalSnapshot } from '../domain/folder-modal-controller.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import { createCommandHub } from '../hub/command-hub.js';
-import { isFromCovered, watchHostTheme, wantsEscape } from '../hub/host-layout.js';
+import { coverRules, isFromCovered, watchHostTheme, wantsEscape } from '../hub/host-layout.js';
 import { createLayers } from '../ui/layers.js';
 import { PortalRoot } from '../ui/PortalRoot.js';
+import { guardWindow } from './window-guard.js';
 import { FolderApiClient } from './folder-api-client.js';
 import { N8nRestClient } from './n8n-client.js';
 import { loadPrefs, savePrefs } from './prefs.js';
@@ -74,6 +75,7 @@ export function startPlugin(): HostController {
 
   const n8nApi = new N8nRestClient(versionInfo.restEndpointPrefix);
   const layers = createLayers();
+  const windowRules = coverRules(PORTAL_HOST_ATTR, { sidebarKept: false });
   const controller = new FolderModalController({
     folderService: new FolderApiClient(),
     n8nHost: n8nApi,
@@ -161,6 +163,8 @@ export function startPlugin(): HostController {
   const handleKeyDown = (e: KeyboardEvent) => {
     try {
       if (fallback.isTriggered()) return;
+      const isWindowOpen = controller.getSnapshot().modalOpen;
+      if (e.key === 'Escape' && isWindowOpen && windowRules.wantsEscape(e)) return; // n8n's dialog above the window
       if (e.key === 'Escape' && layers.closeOne(controller)) {
         e.preventDefault();
         e.stopPropagation();
@@ -173,13 +177,19 @@ export function startPlugin(): HostController {
         return;
       }
       // Nobody types in a field that the Command Hub covers
-      const isTyping = () => isEditableTarget(e.composedPath()[0] ?? null) && !(commandHub.isOpen() && isFromCovered(e));
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'f') {
-        if (isTyping()) return;
-        e.preventDefault();
-        if (!e.repeat) controller.toggleHub();
-      }
+      const isTyping = () =>
+        isEditableTarget(e.composedPath()[0] ?? null) &&
+        !(commandHub.isOpen() && isFromCovered(e)) &&
+        !(isWindowOpen && windowRules.isFromCovered(e));
       // e.code, because e.key is another letter on a Thai keyboard layout
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyA') {
+        if (isTyping() || !isAuthenticatedAppPath(window.location.pathname)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        // No input of a dialog is lost, and n8n's dialog stays in front
+        const isBusy = controller.getSnapshot().modal.kind !== 'none' || windowRules.hasOpenLayer();
+        if (!e.repeat && !isBusy) controller.toggleHub();
+      }
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyH') {
         if (isTyping() || !isAuthenticatedAppPath(window.location.pathname)) return;
         e.preventDefault();
@@ -191,6 +201,16 @@ export function startPlugin(): HostController {
     }
   };
 
+  fallback.registerCleanup(
+    guardWindow({
+      rules: windowRules,
+      shadow: () => portalShadow,
+      frame: () =>
+        controller.getSnapshot().modalOpen ? (portalShadow?.querySelector<HTMLElement>('[data-testid="fm-hub-modal"]') ?? null) : null,
+      focusHome: () => layers.focusHome(),
+      onError: (err) => fallback.trigger(err instanceof Error ? err.message : 'Command Hub key error'),
+    }),
+  );
   window.addEventListener('keydown', handleKeyDown, true);
   fallback.registerCleanup(() => window.removeEventListener('keydown', handleKeyDown, true));
 

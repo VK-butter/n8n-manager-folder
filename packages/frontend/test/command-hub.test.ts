@@ -135,7 +135,7 @@ const press = (init: KeyboardEventInit, target: EventTarget = document.body, typ
 };
 const altH = (init: KeyboardEventInit = {}, target?: EventTarget) =>
   press({ key: 'h', code: 'KeyH', altKey: true, ...init }, target);
-const altF = () => press({ key: 'f', code: 'KeyF', altKey: true });
+const altA = () => press({ key: 'a', code: 'KeyA', altKey: true });
 const folderModal = () =>
   document
     .querySelector('[data-n8n-folder-portal-host]')
@@ -409,7 +409,7 @@ describe('opening and closing', () => {
     expect(page() === null).toBe(closes);
   });
 
-  it('ignores Alt+H and Alt+F that repeat because the keys are held down', async () => {
+  it('ignores Alt+H and Alt+A that repeat because the keys are held down', async () => {
     altH();
     const heard = onDocument(['keydown']);
     for (let i = 0; i < 3; i += 1) expect(altH({ repeat: true }).defaultPrevented).toBe(true);
@@ -418,8 +418,8 @@ describe('opening and closing', () => {
     for (let i = 0; i < 2; i += 1) altH({ repeat: true });
     expect(page()).toBeNull();
     expect(heard).toEqual([]);
-    altF();
-    press({ key: 'f', code: 'KeyF', altKey: true, repeat: true });
+    altA();
+    press({ key: 'a', code: 'KeyA', altKey: true, repeat: true });
     expect(folderModal()).not.toBeNull();
     await settle();
   });
@@ -448,9 +448,9 @@ describe('opening and closing', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves Alt+F alone while typing in its search', async () => {
+  it('leaves Alt+A alone while typing in its search', async () => {
     await open();
-    const event = new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', altKey: true, bubbles: true, cancelable: true, composed: true });
+    const event = new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', altKey: true, bubbles: true, cancelable: true, composed: true });
     Object.defineProperty(event, 'target', { value: page() }); // what a browser shows outside the Shadow Root; happy-dom does not
     root().querySelector('input')!.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
@@ -476,13 +476,13 @@ describe('opening and closing', () => {
   });
 
   it('changes places with the Folder Modal', async () => {
-    altF();
+    altA();
     await settle();
     expect(folderModal()).not.toBeNull();
     await open();
     expect(folderModal()).toBeNull();
     expect(page()).not.toBeNull();
-    altF();
+    altA();
     await settle();
     expect(page()).toBeNull();
     expect(folderModal()).not.toBeNull();
@@ -526,7 +526,7 @@ describe('loading', () => {
   });
 
   it('reads triggers once when it opens during a running refresh', async () => {
-    altF();
+    altA();
     await open();
     expect(reads()).toBe(1);
     expect(row()).toBeDefined();
@@ -627,7 +627,7 @@ describe('a refresh that is asked for during another', () => {
     const first = gate();
     let lists = 0;
     before = (call) => (call === 'GET /rest/workflows' && (lists += 1) === 1 ? first.closed : undefined);
-    altF();
+    altA();
     await settle();
     flows[0]!.name = 'Renamed';
     saved();
@@ -740,7 +740,7 @@ describe('switching', () => {
     await click(toggle());
     altH();
     flows[0]!.activeVersionId = 'v2'; // published in the editor
-    altF();
+    altA();
     await settle();
     flows[0]!.activeVersionId = null; // and switched off there
     flows[0]!.versionId = 'v3';
@@ -1688,7 +1688,7 @@ describe('when something breaks', () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(entry().getAttribute('aria-current')).toBeNull();
     broken.mockRestore();
-    altF();
+    altA();
     await settle();
     expect(folderModal()).not.toBeNull();
     press({ key: 'Escape' });

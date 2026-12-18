@@ -9,6 +9,10 @@ import { createLayers, Dialog, LayersContext, type Layers } from './layers.js';
 import { SmartGroupModal } from './SmartGroupModal.js';
 import { WorkflowActionMenu, type MenuAnchor } from './WorkflowActionMenu.js';
 
+type HubTabId = 'workflow';
+/** The tab row has room for four: Workflow, Schedule, Form & Webhook, Dashboard. A tab shows only when its page works. */
+const HUB_TABS: Array<{ id: HubTabId; label: string; key: string }> = [{ id: 'workflow', label: 'Workflow', key: 'Alt+A' }];
+
 interface PortalRootProps {
   snapshot: FolderModalSnapshot;
   controller: FolderModalController;
@@ -142,10 +146,31 @@ export function PortalRoot({ snapshot, controller, layers: given }: PortalRootPr
   const windowRef = useRef<HTMLDivElement>(null);
   const lastFocus = useRef<Element | null>(null);
 
+  const tabRef = useRef<HTMLButtonElement>(null);
+  const focusBefore = useRef<HTMLElement | null>(null);
+  const pickedTab: HubTabId = 'workflow';
+
   useLayoutEffect(() => {
-    layers.setHome(() => windowRef.current?.focus({ preventScroll: true }));
+    layers.setHome(() => tabRef.current?.focus({ preventScroll: true }));
     return () => layers.setHome(null);
   }, [layers]);
+
+  // Opening puts focus on the picked tab, closing gives it back to where it was
+  useLayoutEffect(() => {
+    if (!snapshot.modalOpen) return;
+    let before = document.activeElement as HTMLElement | null;
+    while (before?.shadowRoot?.activeElement) before = before.shadowRoot.activeElement as HTMLElement;
+    focusBefore.current = before;
+    tabRef.current?.focus({ preventScroll: true });
+    return () => {
+      const root = windowRef.current?.getRootNode() as ShadowRoot | undefined;
+      const now = document.activeElement;
+      const isLost = now === document.body || now === null || (root && now === root.host && (!root.activeElement || windowRef.current?.contains(root.activeElement)));
+      const target = focusBefore.current;
+      focusBefore.current = null;
+      if (isLost && target?.isConnected && target !== document.body) target.focus({ preventScroll: true });
+    };
+  }, [snapshot.modalOpen]);
 
   // When the control with focus is gone, for example a folder that was deleted, focus stays in the window
   useLayoutEffect(() => {
@@ -237,8 +262,8 @@ export function PortalRoot({ snapshot, controller, layers: given }: PortalRootPr
           type="button"
           class="fm-static-launcher"
           data-testid="fm-static-launcher"
-          title="Open Actopus Folder Manager (Alt+F)"
-          aria-label="Open Actopus Folder Manager"
+          title="Command Hub (Alt+A)"
+          aria-label="Open the Command Hub"
           onClick={() => controller.openHub()}
         >
           <ActopusMark size={22} />
@@ -253,35 +278,76 @@ export function PortalRoot({ snapshot, controller, layers: given }: PortalRootPr
         >
           <div
             ref={windowRef}
-            tabIndex={-1}
             class="fm-hub-modal"
             role="dialog"
             aria-modal="true"
-            aria-label="Actopus Folder Manager"
+            aria-label="Command Hub"
             data-testid="fm-hub-modal"
             style={{ '--fm-sidebar-width': `${snapshot.prefs.sidebarWidth}px` } as Record<string, string>}
             onClick={(e) => e.stopPropagation()}
           >
-            <SidebarTree snapshot={snapshot} controller={controller} />
+            <div class="fm-panel-card">
+              <SidebarTree snapshot={snapshot} controller={controller} />
+            </div>
             <div
               class={`fm-sidebar-resizer ${draggingSidebar ? 'is-dragging' : ''}`}
               data-testid="fm-sidebar-resizer"
               role="separator"
               aria-orientation="vertical"
-              aria-label="Resize sidebar"
-              title="Drag to resize sidebar (double-click to reset)"
+              aria-label="Resize Folder Panel"
+              title="Drag to resize the Folder Panel (double-click to reset)"
               onPointerDown={startSidebarResize}
               onDblClick={(e) => {
                 e.stopPropagation();
                 controller.resetSidebarWidth();
               }}
             />
-            <div class="fm-hub-main" data-testid="fm-embedded-view-pane">
-              <EmbeddedFolderView
-                snapshot={snapshot}
-                controller={controller}
-                onOpenWorkflowMenu={handleOpenWorkflowMenu}
-              />
+            <div class="fm-hub-stack">
+              <div class="fm-hub-frame" data-testid="fm-hub-frame">
+                <div class="fm-hub-tabs" role="tablist" aria-label="Pages">
+                  {HUB_TABS.map((tab) => (
+                    <button
+                      key={tab.id}
+                      ref={tab.id === pickedTab ? tabRef : undefined}
+                      type="button"
+                      role="tab"
+                      id={`fm-tab-${tab.id}`}
+                      class="fm-hub-tab"
+                      aria-selected={tab.id === pickedTab}
+                      aria-controls={`fm-page-${tab.id}`}
+                      tabIndex={tab.id === pickedTab ? 0 : -1}
+                      title={`${tab.label} (${tab.key})`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <div class="fm-hub-frame-tools">
+                  <span class="fm-hub-name">Command Hub</span>
+                  <button
+                    type="button"
+                    class="fm-icon-btn"
+                    aria-label="Close Command Hub"
+                    title="Close (Esc)"
+                    onClick={() => controller.closeHub()}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              </div>
+              <div
+                class="fm-hub-main fm-hub-sheet"
+                role="tabpanel"
+                id={`fm-page-${pickedTab}`}
+                aria-labelledby={`fm-tab-${pickedTab}`}
+                data-testid="fm-embedded-view-pane"
+              >
+                <EmbeddedFolderView
+                  snapshot={snapshot}
+                  controller={controller}
+                  onOpenWorkflowMenu={handleOpenWorkflowMenu}
+                />
+              </div>
             </div>
           </div>
         </div>

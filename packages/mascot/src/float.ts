@@ -126,7 +126,8 @@ export function createFloatingMascot(
   };
   const wrap = make('div', 'pet', root);
   // not a <button>: some browsers do not pass pointer events on to what is drawn inside one
-  const body = make('div', 'body', wrap, onActivate ? 'Open Actopus Folder Manager' : 'Wave to Actopus');
+  const body = make('div', 'body', wrap, onActivate ? 'Open the Command Hub' : 'Wave to Actopus');
+  if (onActivate) body.title = 'Command Hub (Alt+A)';
   body.tabIndex = 0;
   body.setAttribute('role', 'button');
   const tools = make('div', 'tools', wrap);

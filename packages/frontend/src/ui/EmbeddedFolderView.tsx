@@ -193,15 +193,6 @@ export function EmbeddedFolderView({
             <span>New Workflow</span>
           </button>
 
-          <button
-            type="button"
-            class="fm-icon-btn"
-            data-testid="fm-hub-close"
-            aria-label="Close Folder Manager"
-            onClick={() => controller.closeHub()}
-          >
-            <X size={15} />
-          </button>
         </div>
       </div>
 

@@ -42,64 +42,80 @@ const middleOf = (el: Element): [number, number] | null => {
   return left < right && top < bottom ? [(left + right) / 2, (top + bottom) / 2] : null;
 };
 
-/** Our page is above this element at the middle of its part in the window, or no part of it is there. */
-const isBehindPage = (el: Element): boolean => {
-  const middle = middleOf(el);
-  if (!middle) return true;
-  const stack = document.elementsFromPoint(...middle); // all, because a dialog can lie over both
-  const page = stack.findIndex((n) => n.hasAttribute(HUB_HOST_ATTR));
-  return page !== -1 && !stack.slice(0, page).some((n) => el.contains(n) || n.contains(el));
-};
-
 /**
- * An element of n8n's that the page covers. What is in the sidebar, or in a dialog or menu above the page, is not:
- * it may be scrolled out of sight, or be a field without a size that n8n draws itself.
+ * The rules for keys and focus while a surface of ours lies over n8n (ADR-0006, 3 and 4). `hostAttr` marks the element of the
+ * document that holds it. While n8n's sidebar is kept, it keeps its keys and focus; a window that covers it does not.
  */
-function isCovered(el: Element): boolean {
-  if (el.closest(`#sidebar, [${HUB_HOST_ATTR}]`)) return false;
-  for (let layer = el.closest(LAYERS); layer; layer = layer.parentElement?.closest(LAYERS) ?? null) {
-    if (!isBehindPage(layer)) return false;
-  }
-  return isBehindPage(el);
+export function coverRules(hostAttr: string, { sidebarKept }: { sidebarKept: boolean }) {
+  /** Our surface is above this element at the middle of its part in the window, or no part of it is there. */
+  const isBehindPage = (el: Element): boolean => {
+    const middle = middleOf(el);
+    if (!middle) return true;
+    const stack = document.elementsFromPoint(...middle); // all, because a dialog can lie over both
+    const page = stack.findIndex((n) => n.hasAttribute(hostAttr));
+    return page !== -1 && !stack.slice(0, page).some((n) => el.contains(n) || n.contains(el));
+  };
+  const kept = sidebarKept ? `#sidebar, [${hostAttr}]` : `[${hostAttr}]`;
+
+  /**
+   * An element of n8n's that we cover. What is in a kept sidebar, or in a dialog or menu above us, is not:
+   * it may be scrolled out of sight, or be a field without a size that n8n draws itself.
+   */
+  const isCovered = (el: Element): boolean => {
+    if (el.closest(kept)) return false;
+    for (let layer = el.closest(LAYERS); layer; layer = layer.parentElement?.closest(LAYERS) ?? null) {
+      if (!isBehindPage(layer)) return false;
+    }
+    return isBehindPage(el);
+  };
+
+  /**
+   * A dialog, menu or popover of n8n's is open above us. n8n keeps closed ones in the document. The menu of its sidebar is
+   * always there, and is never above us.
+   */
+  const hasOpenLayer = (): boolean =>
+    [...document.querySelectorAll(LAYERS)].some((el) => !el.closest('#sidebar') && isShown(el) && !isBehindPage(el));
+
+  /** The event comes from something of n8n's that nobody can see. */
+  const isFromCovered = (e: Event): boolean => {
+    const source = sourceOf(e);
+    return source !== undefined && isCovered(source);
+  };
+
+  return {
+    hasOpenLayer,
+    isFromCovered,
+    /**
+     * Focus has moved to something that we cover, and has to go back.
+     * A dialog or menu takes focus before n8n has put it in its place, so one that is nowhere in the window keeps it.
+     */
+    isFocusLost(e: FocusEvent): boolean {
+      const source = sourceOf(e);
+      // n8n's own focus trap may have moved it on already
+      if (!source || document.activeElement !== source || !isCovered(source)) return false;
+      const layer = source.closest(LAYERS);
+      return !layer || middleOf(layer) !== null;
+    },
+    /** Escape belongs to n8n's field, dialog, menu or popover, and not to us. */
+    wantsEscape: (e: Event): boolean => (Boolean(sourceOf(e)?.closest(CONTROLS)) && !isFromCovered(e)) || hasOpenLayer(),
+    /** n8n hears only what happens in its own fields and dialogs, and the keys that move in its menus. */
+    isForHost(e: Event): boolean {
+      // n8n sends these to itself: its search button opens the command bar with a Cmd+K. A person's key never has this target.
+      if (e.target === document) return true;
+      if ((e as KeyboardEvent).key === 'Escape' && hasOpenLayer()) return true;
+      const source = sourceOf(e);
+      if (!source?.closest(`${CONTROLS}, ${MENUS}`) || isCovered(source)) return false;
+      if (source.closest(CONTROLS)) return true;
+      const { key, ctrlKey, metaKey, altKey } = e as KeyboardEvent;
+      return MENU_KEYS.has(key) && !ctrlKey && !metaKey && !altKey; // Ctrl+Enter runs the workflow on the canvas
+    },
+  };
 }
 
-/** A dialog, menu or popover of n8n's is open above the page. n8n keeps closed ones in the document. */
-const hasOpenLayer = (): boolean =>
-  [...document.querySelectorAll(LAYERS)].some((el) => !el.closest('#sidebar') && isShown(el) && !isBehindPage(el));
+export type CoverRules = ReturnType<typeof coverRules>;
 
-/** While the page is open: the event comes from something of n8n's that nobody can see. */
-export const isFromCovered = (e: Event): boolean => {
-  const source = sourceOf(e);
-  return source !== undefined && isCovered(source);
-};
-
-/**
- * While the page is open, focus has moved to something that it covers, and has to go back.
- * A dialog or menu takes focus before n8n has put it in its place, so one that is nowhere in the window keeps it.
- */
-export function isFocusLost(e: FocusEvent): boolean {
-  const source = sourceOf(e);
-  // n8n's own focus trap may have moved it on already
-  if (!source || document.activeElement !== source || !isCovered(source)) return false;
-  const layer = source.closest(LAYERS);
-  return !layer || middleOf(layer) !== null;
-}
-
-/** While the page is open: Escape belongs to n8n's field, dialog, menu or popover, and not to the page. */
-export const wantsEscape = (e: Event): boolean =>
-  (Boolean(sourceOf(e)?.closest(CONTROLS)) && !isFromCovered(e)) || hasOpenLayer();
-
-/** While the page is open, n8n hears only what happens in its own fields and dialogs, and the keys that move in its menus. */
-export function isForHost(e: Event): boolean {
-  // n8n sends these to itself: its search button opens the command bar with a Cmd+K. A person's key never has this target.
-  if (e.target === document) return true;
-  if ((e as KeyboardEvent).key === 'Escape' && hasOpenLayer()) return true;
-  const source = sourceOf(e);
-  if (!source?.closest(`${CONTROLS}, ${MENUS}`) || isCovered(source)) return false;
-  if (source.closest(CONTROLS)) return true;
-  const { key, ctrlKey, metaKey, altKey } = e as KeyboardEvent;
-  return MENU_KEYS.has(key) && !ctrlKey && !metaKey && !altKey; // Ctrl+Enter runs the workflow on the canvas
-}
+/** The separate Schedule page, beside n8n's sidebar. */
+export const { isFromCovered, isFocusLost, wantsEscape, isForHost } = coverRules(HUB_HOST_ATTR, { sidebarKept: true });
 
 // Sizes and colours follow n8n's own menu items: 3.x tokens, then 2.x tokens, then safe values.
 const ENTRY_CSS = `

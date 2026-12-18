@@ -52,7 +52,7 @@ async function click(el: HTMLElement) {
   await settle();
 }
 async function openWindow() {
-  press('f', { code: 'KeyF', altKey: true });
+  press('a', { code: 'KeyA', altKey: true });
   await settle();
   expect(windowOpen()).toBe(true);
 }
@@ -168,12 +168,12 @@ describe('focus in dialogs', () => {
     expect(focused()?.textContent).toBe('Cancel');
   });
 
-  it('stays in the window when the control that opened the dialog is gone', async () => {
+  it('goes to the picked tab when the control that opened the dialog is gone', async () => {
     await click($('[data-testid="fm-delete-folder-Finance"]')!);
     await click($('[data-testid="fm-confirm-delete-folder"]')!);
     expect($('[data-testid="fm-delete-folder-modal"]')).toBeNull();
     expect($('[data-testid="fm-delete-folder-Finance"]')).toBeNull();
     expect(document.activeElement).toBe(root().host);
-    expect($('[data-testid="fm-hub-modal"]')!.contains(root().activeElement)).toBe(true);
+    expect(root().activeElement).toBe($('[role="tab"][aria-selected="true"]'));
   });
 });
