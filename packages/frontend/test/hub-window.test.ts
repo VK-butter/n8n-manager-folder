@@ -481,6 +481,18 @@ describe('when something breaks', () => {
     expect(banner('schedule')?.textContent).toContain('A folder with that name exists.');
   });
 
+  it('keeps a refused action of the Workflow page off Schedule', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('/archive') ? new Response('{"message":"Archive refused"}', { status: 500 }) : server(input, init)));
+    await open();
+    $('[data-testid="fm-archive-wf-btn-Report"]')!.click();
+    await settle();
+    expect(banner('workflow')?.textContent).toContain('Archive refused');
+    altS();
+    await settle();
+    expect(banner('schedule')).toBeNull();
+  });
+
   it('shows no banner on Schedule when the shared data cannot be read', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
       String(input).includes('/bootstrap') ? new Response('{}', { status: 500 }) : server(input, init)));
