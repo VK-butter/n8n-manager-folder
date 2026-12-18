@@ -240,6 +240,7 @@ export function createScheduleTab(deps: ScheduleTabDeps) {
       const view = resolveFolderScope(shared.activeView, shared);
       const inScope = folderScopeFilter(view, shared);
       const ids = new Set(shared.workflows.filter(inScope).map((w) => w.id));
+      const group = view.kind === 'smart-group' ? findScopeSmartGroup(view.groupId, shared.smartGroups)! : null;
       const name =
         view.kind === 'all'
           ? null
@@ -247,15 +248,15 @@ export function createScheduleTab(deps: ScheduleTabDeps) {
             ? 'Unassigned'
             : view.kind === 'folder'
               ? buildFolderPathLabel(view.folderId, shared.folders)
-              : findScopeSmartGroup(view.groupId, shared.smartGroups)!.name;
+              : group!.name;
       scoped = {
         with: parts,
         scope: {
           name,
           key: JSON.stringify(view),
           has: (id) => ids.has(id),
-          hidesArchived: shared.workflows.some((w) => w.isArchived && ids.has(w.id)),
-          clear: deps.clearScope,
+          hidesArchived: group?.rule.status === 'archived' || shared.workflows.some((w) => w.isArchived && ids.has(w.id)),
+          clear: deps.clearScope, // the window gives focus to the picked tab when the button goes
         },
       };
     }

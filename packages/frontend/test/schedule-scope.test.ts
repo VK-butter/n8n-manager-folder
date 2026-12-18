@@ -123,7 +123,11 @@ const listed = () => [...page().querySelectorAll('#ch-tab-panel .ch-link')].map(
 const scope = () => words(page().querySelector('.ch-scope'));
 const status = () => words(page().querySelector('[role="status"]'));
 const pickedHour = () => [...page().querySelectorAll('h2, h3')].map(words).find((t) => /^\w+day \d\d:00/.test(t)) ?? '';
-const clear = () => click([...page().querySelectorAll<HTMLElement>('button')].find((b) => b.textContent === 'Clear')!);
+async function clear() {
+  const button = [...page().querySelectorAll<HTMLElement>('button')].find((b) => b.textContent === 'Clear')!;
+  button.focus();
+  await click(button);
+}
 const reads = () => calls.filter((c) => c === 'GET /rest/workflows nodes').length;
 const activeRow = () => words($('[data-testid="fm-sidebar-tree"] .fm-tree-row.is-active .fm-row-label'));
 function drop(target: HTMLElement | null, workflowId: string) {
@@ -208,6 +212,7 @@ describe('the Folder Scope on Schedule', () => {
   });
 
   it('shows nothing archived, so the Archived group is empty and says why', async () => {
+    flows = flows.filter((f) => !f.archived); // says so also when nothing is archived
     await key('KeyS');
     await pick('fm-smart-group-Archived');
     expect(listed()).toEqual([]);
@@ -233,6 +238,7 @@ describe('the Folder Scope on Schedule', () => {
     await clear();
     expect(scope()).toBe('All folders');
     expect(activeRow()).toBe('All Workflows');
+    expect(root().activeElement).toBe($('[role="tab"][aria-selected="true"]')); // not lost with the button
     expect(listed()).toHaveLength(4);
     expect([...page().querySelectorAll('button')].some((b) => b.textContent === 'Clear')).toBe(false);
   });
