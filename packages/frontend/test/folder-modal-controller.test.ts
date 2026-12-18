@@ -21,7 +21,7 @@ import {
 import { collectFolderSubtreeIds, computeReorderedSiblingIds } from '../src/domain/folder-paths.js';
 import type { WorkflowDependenciesMap } from '../src/domain/relation-graph.js';
 import type { N8nTag, WorkflowSummary } from '../src/domain/workflows.js';
-import { DEFAULT_PREFS, loadPrefs, type ViewPreferences } from '../src/host/prefs.js';
+import { DEFAULT_PREFS, loadPrefs, type ActiveFolderView, type ViewPreferences } from '../src/host/prefs.js';
 
 function createHarness(opts?: {
   folders?: ManagedFolder[];
@@ -1136,5 +1136,135 @@ describe('#24 shared drag-and-drop Managed Folder reordering and reparenting', (
     expect(await controller.reorderFolder('f1', 'f2', ['f1'])).toBe(false);
     expect(controller.getSnapshot().error).toBe('Cycle detected');
     expect(controller.getSnapshot().folders).toEqual(beforeFolders);
+  });
+});
+
+describe('#29 Folder Scope in the Workflow list and a choice that is gone', () => {
+  const makeFolder = (id: string, parentId: string | null): ManagedFolder => ({
+    id,
+    name: id,
+    parentId,
+    sortOrder: 0,
+    createdAt: '',
+    updatedAt: '',
+  });
+  const makeWf = (
+    id: string,
+    opts: { active?: boolean; isArchived?: boolean; tags?: string[] } = {},
+  ): WorkflowSummary => ({
+    id,
+    name: `${id} name`,
+    active: opts.active ?? false,
+    isArchived: opts.isArchived ?? false,
+    updatedAt: '2026-12-17T01:00:00Z',
+    tags: (opts.tags ?? []).map((name) => ({ id: `t-${name}`, name })),
+  });
+  const opsGroup: SmartGroup = {
+    id: 'sg-ops',
+    name: 'Ops',
+    icon: null,
+    rule: { status: 'any', tagsAny: ['ops'] },
+    sortOrder: 0,
+    createdAt: '',
+    updatedAt: '',
+  };
+  const fixture = () => ({
+    folders: [makeFolder('f-parent', null), makeFolder('f-child', 'f-parent'), makeFolder('f-other', null)],
+    workflows: [
+      makeWf('w-parent', { active: true }),
+      makeWf('w-child'),
+      makeWf('w-child-arch', { isArchived: true }),
+      makeWf('w-loose', { active: true, tags: ['ops'] }),
+      makeWf('w-loose-arch', { isArchived: true, tags: ['ops'] }),
+      makeWf('w-other', { tags: ['ops'] }),
+    ],
+    assignments: [
+      { workflowId: 'w-parent', folderId: 'f-parent', assignedAt: '' },
+      { workflowId: 'w-child', folderId: 'f-child', assignedAt: '' },
+      { workflowId: 'w-child-arch', folderId: 'f-child', assignedAt: '' },
+      { workflowId: 'w-other', folderId: 'f-other', assignedAt: '' },
+    ],
+    smartGroups: [opsGroup],
+  });
+  const ids = (c: FolderModalController) =>
+    c.getSnapshot().visibleWorkflows.map((w) => w.id).sort();
+
+  it('shows the same Workflow list as before for every choice, with and without search and Archived', async () => {
+    const { controller } = createHarness(fixture());
+    await controller.refreshData();
+
+    const cases: Array<[ActiveFolderView, string[], string[]]> = [
+      // [choice, Archived off, Archived on]
+      [{ kind: 'all' }, ['w-child', 'w-loose', 'w-other', 'w-parent'],
+        ['w-child', 'w-child-arch', 'w-loose', 'w-loose-arch', 'w-other', 'w-parent']],
+      [{ kind: 'unassigned' }, ['w-loose'], ['w-loose', 'w-loose-arch']],
+      [{ kind: 'folder', folderId: 'f-parent' }, ['w-child', 'w-parent'], ['w-child', 'w-child-arch', 'w-parent']],
+      [{ kind: 'smart-group', groupId: 'builtin:published' }, ['w-loose', 'w-parent'], ['w-loose', 'w-parent']],
+      [{ kind: 'smart-group', groupId: 'builtin:drafts' }, ['w-child', 'w-other'], ['w-child', 'w-other']],
+      [{ kind: 'smart-group', groupId: 'builtin:archived' }, ['w-child-arch', 'w-loose-arch'], ['w-child-arch', 'w-loose-arch']],
+      [{ kind: 'smart-group', groupId: 'sg-ops' }, ['w-loose', 'w-other'], ['w-loose', 'w-loose-arch', 'w-other']],
+    ];
+
+    for (const [view, archivedOff, archivedOn] of cases) {
+      controller.setActiveView(view);
+      expect(controller.getSnapshot().prefs.showArchived).toBe(false);
+      expect(ids(controller)).toEqual(archivedOff);
+      controller.toggleShowArchived();
+      expect(ids(controller)).toEqual(archivedOn);
+      // Search narrows the list after the scope and never widens it.
+      controller.setSearchQuery('arch');
+      expect(ids(controller)).toEqual(archivedOn.filter((id) => id.includes('arch')));
+      controller.setSearchQuery('');
+      controller.toggleShowArchived();
+      expect(controller.getSnapshot().activeView).toEqual(view);
+    }
+  });
+
+  it('goes back to all workflows when a refresh no longer has the picked folder', async () => {
+    const h = createHarness(fixture());
+    await h.controller.refreshData();
+    h.controller.setActiveView({ kind: 'folder', folderId: 'f-parent' });
+    expect(ids(h.controller)).toEqual(['w-child', 'w-parent']);
+
+    await h.folderService.deleteFolder('f-parent'); // a colleague deletes it
+    await h.controller.refreshData();
+
+    const snap = h.controller.getSnapshot();
+    expect(snap.activeView).toEqual({ kind: 'all' });
+    expect(snap.viewTitle).toBe('All Workflows');
+    expect(ids(h.controller)).toEqual(['w-child', 'w-loose', 'w-other', 'w-parent']);
+  });
+
+  it('goes back to all workflows when a refresh no longer has the picked Smart Group', async () => {
+    const h = createHarness(fixture());
+    await h.controller.refreshData();
+    h.controller.setActiveView({ kind: 'smart-group', groupId: 'sg-ops' });
+    expect(ids(h.controller)).toEqual(['w-loose', 'w-other']);
+
+    await h.folderService.deleteSmartGroup('sg-ops'); // a colleague deletes it
+    await h.controller.refreshData();
+
+    const snap = h.controller.getSnapshot();
+    expect(snap.activeView).toEqual({ kind: 'all' });
+    expect(snap.viewTitle).toBe('All Workflows');
+    expect(snap.activeSmartGroup).toBeUndefined();
+  });
+
+  it('keeps a choice that still exists, built-ins included, and keeps it when a refresh fails', async () => {
+    const h = createHarness(fixture());
+    await h.controller.refreshData();
+
+    h.controller.setActiveView({ kind: 'smart-group', groupId: 'builtin:archived' });
+    await h.controller.refreshData();
+    expect(h.controller.getSnapshot().activeView).toEqual({ kind: 'smart-group', groupId: 'builtin:archived' });
+
+    h.controller.setActiveView({ kind: 'folder', folderId: 'f-child' });
+    await h.controller.refreshData();
+    expect(h.controller.getSnapshot().activeView).toEqual({ kind: 'folder', folderId: 'f-child' });
+
+    vi.mocked(h.folderService.bootstrap).mockRejectedValueOnce(new Error('Folder Service is down'));
+    await h.controller.refreshData();
+    expect(h.controller.getSnapshot().loadError).toBe('Folder Service is down');
+    expect(h.controller.getSnapshot().activeView).toEqual({ kind: 'folder', folderId: 'f-child' });
   });
 });

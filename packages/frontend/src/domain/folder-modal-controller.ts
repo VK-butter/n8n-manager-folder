@@ -26,14 +26,15 @@ import {
   type StageViewMode,
   type ViewPreferences,
 } from '../host/prefs.js';
-import { buildFolderPathLabel, collectFolderSubtreeIds, getFolderAncestors } from './folder-paths.js';
+import { buildFolderPathLabel, getFolderAncestors } from './folder-paths.js';
 import {
   buildFolderRelationGraph,
   type CredentialAssetInfo,
   type RelationGraphResult,
   type WorkflowDependenciesMap,
 } from './relation-graph.js';
-import { BUILTIN_SMART_GROUPS, deriveWorkflowPrefillFromRule, evaluateSmartGroup } from './smart-group-eval.js';
+import { folderScopeFilter, resolveFolderScope } from './folder-scope.js';
+import { BUILTIN_SMART_GROUPS, deriveWorkflowPrefillFromRule } from './smart-group-eval.js';
 import type { N8nTag, WorkflowSummary } from './workflows.js';
 
 export const WORKFLOW_DRAG_MIME = 'application/x-n8n-fm-workflow';
@@ -292,21 +293,11 @@ function computeSnapshot(raw: RawState): FolderModalSnapshot {
 
   const forceIncludeArchived = activeSmartGroup?.rule.status === 'archived';
   const q = raw.searchQuery.trim().toLowerCase();
-  const scopeFolderIds =
-    raw.activeView.kind === 'folder'
-      ? collectFolderSubtreeIds(raw.activeView.folderId, foldersById)
-      : null;
+  const inFolderScope = folderScopeFilter(raw.activeView, raw);
 
   const visibleWorkflows = raw.workflows
     .filter((wf) => {
-      if (raw.activeView.kind === 'unassigned') {
-        if (assignmentsByWorkflow.has(wf.id)) return false;
-      } else if (scopeFolderIds) {
-        const assignedFolderId = assignmentsByWorkflow.get(wf.id);
-        if (!assignedFolderId || !scopeFolderIds.has(assignedFolderId)) return false;
-      } else if (activeSmartGroup) {
-        if (!evaluateSmartGroup(activeSmartGroup.rule, wf)) return false;
-      }
+      if (!inFolderScope(wf)) return false;
 
       if (!forceIncludeArchived && !raw.prefs.showArchived && wf.isArchived) {
         return false;
@@ -475,6 +466,13 @@ export class FolderModalController {
 
   private commit(patch: Partial<RawState>): void {
     const raw = { ...this.raw, ...patch };
+    const scope = resolveFolderScope(raw.activeView, raw);
+    if (scope !== raw.activeView) {
+      // The picked folder or Smart Group is gone, for example deleted by a colleague.
+      raw.activeView = scope;
+      raw.selectedNodeId = null;
+      raw.openWorkflowMenuId = null;
+    }
     this.snapshot = computeSnapshot(raw); // throws on data it cannot use, which must not stay in this.raw
     this.raw = raw;
     for (const listener of this.listeners) {
