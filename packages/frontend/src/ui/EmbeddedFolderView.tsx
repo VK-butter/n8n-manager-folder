@@ -2,9 +2,9 @@ import { InlineField } from './layers.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   WORKFLOW_DRAG_MIME,
-  type FolderModalController,
-  type FolderModalSnapshot,
-} from '../domain/folder-modal-controller.js';
+  type CommandHubController,
+  type CommandHubSnapshot,
+} from '../domain/command-hub-controller.js';
 import { DEFAULT_COLUMN_WIDTHS, type ResizableColumnKey } from '../host/prefs.js';
 import {
   Archive,
@@ -43,8 +43,8 @@ export function EmbeddedFolderView({
   controller,
   onOpenWorkflowMenu,
 }: {
-  snapshot: FolderModalSnapshot;
-  controller: FolderModalController;
+  snapshot: CommandHubSnapshot;
+  controller: CommandHubController;
   onOpenWorkflowMenu?: (workflowId: string, triggerEl: HTMLElement) => void;
 }) {
   const [renamingWfId, setRenamingWfId] = useState<string | null>(null);

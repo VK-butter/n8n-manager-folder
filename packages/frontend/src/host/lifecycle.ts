@@ -1,7 +1,7 @@
 import { Component, h, render, type ComponentChildren } from 'preact';
 import { mountActopusMascot, type ActopusLauncherHandle } from '@n8n-fm/mascot';
 import tokensCss from '../styles/tokens.css?inline';
-import { FolderModalController, type FolderModalSnapshot, type HubTab } from '../domain/folder-modal-controller.js';
+import { CommandHubController, type CommandHubSnapshot, type HubTab } from '../domain/command-hub-controller.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import { createScheduleTab } from '../hub/command-hub.js';
 import hubCss from '../hub/hub.css?inline';
@@ -91,7 +91,7 @@ export function startPlugin(): HostController {
   const n8nApi = new N8nRestClient(versionInfo.restEndpointPrefix);
   const layers = createLayers();
   const windowRules = coverRules(PORTAL_HOST_ATTR);
-  const controller = new FolderModalController({
+  const controller = new CommandHubController({
     folderService: new FolderApiClient(),
     n8nHost: n8nApi,
     prefsStorage: { load: loadPrefs, save: savePrefs },
@@ -125,7 +125,7 @@ export function startPlugin(): HostController {
     document.body.appendChild(portalHost);
   };
 
-  const renderSnapshot = (snapshot: FolderModalSnapshot): void => {
+  const renderSnapshot = (snapshot: CommandHubSnapshot): void => {
     if (fallback.isTriggered()) return;
     try {
       ensurePortalMounted();

@@ -95,7 +95,7 @@ describe('Escape closes one thing at a time', () => {
   it.each<[string, () => HTMLElement, string]>([
     ['New Smart Group', () => byLabel('New Smart Group'), 'fm-smart-group-modal'],
     ['Bulk', () => $('[data-testid="fm-open-bulk-organizer"]')!, 'fm-bulk-modal'],
-    ['Delete folder', () => $('[data-testid="fm-delete-folder-Finance"]')!, 'fm-delete-folder-modal'],
+    ['Delete folder', () => $('[data-testid="fm-delete-folder-Finance"]')!, 'fm-delete-folder-dialog'],
     ['Edit tags', () => byLabel('Edit tags for Report'), 'fm-tags-modal'],
   ])('closes the dialog of %s, gives focus back to its opener, then closes the window', async (_name, opener, id) => {
     const button = opener();
@@ -154,7 +154,7 @@ describe('Escape closes one thing at a time', () => {
 describe('focus in dialogs', () => {
   it('keeps Tab and Shift+Tab inside the dialog', async () => {
     await click($('[data-testid="fm-delete-folder-Finance"]')!);
-    const dialog = $('[data-testid="fm-delete-folder-modal"]')!;
+    const dialog = $('[data-testid="fm-delete-folder-dialog"]')!;
     const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input, select, textarea')];
     controls.at(-1)!.focus();
     expect(press('Tab').defaultPrevented).toBe(true);
@@ -171,7 +171,7 @@ describe('focus in dialogs', () => {
   it('goes to the picked tab when the control that opened the dialog is gone', async () => {
     await click($('[data-testid="fm-delete-folder-Finance"]')!);
     await click($('[data-testid="fm-confirm-delete-folder"]')!);
-    expect($('[data-testid="fm-delete-folder-modal"]')).toBeNull();
+    expect($('[data-testid="fm-delete-folder-dialog"]')).toBeNull();
     expect($('[data-testid="fm-delete-folder-Finance"]')).toBeNull();
     expect(document.activeElement).toBe(root().host);
     expect(root().activeElement).toBe($('[role="tab"][aria-selected="true"]'));
