@@ -24,16 +24,24 @@ _Avoid_: root folder, uncategorized, orphan list
 The swappable persistence boundary inside the Folder Service (defaulting to SQLite with an optional PostgreSQL adapter) that stores Managed Folders and shared organization state.
 _Avoid_: metadata store, n8n DB, localStorage layer
 
-**Folder Modal**:
-The centered two-pane overlay mounted above the Host UI when the user clicks the Mascot or presses the shortcut, containing the navigation tree and workflow list without modifying n8n's sidebar or main content slot.
-_Avoid_: sidebar tree, custom page, overlay dashboard
-
 **Command Hub**:
-The page laid over the Host UI to the right of n8n's sidebar that shows what runs when, opened from its own sidebar entry or with a shortcut.
-_Avoid_: dashboard, schedule page, calendar
+The window over the Host UI that holds all pages of the extension, one Hub Tab at a time beside the Folder Panel, opened from the Mascot or with a shortcut.
+_Avoid_: Folder Modal, Actopus window, dashboard, calendar
+
+**Hub Tab**:
+One page of the Command Hub: Workflow, Schedule, Form & Webhook or Dashboard.
+_Avoid_: view, section, module
+
+**Folder Panel**:
+The navigation on the left of the Command Hub with Pinned Items, Managed Folders and Smart Groups, which stays in place on every Hub Tab.
+_Avoid_: sidebar (that is n8n's), folder tree, left menu
+
+**Folder Scope**:
+The one choice in the Folder Panel (all workflows, Unassigned, a Managed Folder with its subfolders, or a Smart Group) that limits what every Hub Tab shows.
+_Avoid_: folder filter, active view, selected folder
 
 **Pinned Item**:
-A per-user bookmark of a workflow or Managed Folder persisted in the Folder Service to stay fixed at the top of that user's Folder Modal tree.
+A per-user bookmark of a workflow or Managed Folder persisted in the Folder Service to stay fixed at the top of that user's Folder Panel.
 _Avoid_: favorite, star, shortcut
 
 **Smart Group**:
@@ -45,11 +53,11 @@ Per-browser UI state such as expanded/collapsed folder nodes, sidebar and workfl
 _Avoid_: UI metadata, metadata store, server config
 
 **Bulk Organizer**:
-An on-demand modal opened from the Folder Modal for multi-workflow organization actions such as bulk moving across Managed Folders.
+An on-demand modal opened from the Command Hub for multi-workflow organization actions such as bulk moving across Managed Folders.
 _Avoid_: management page, dashboard, admin view
 
 **Mascot**:
-The animated character, an octopus named Actopus, that floats over the Host UI, reflects live workflow run states, and acts as the primary launcher for the Folder Modal.
+The animated character, an octopus named Actopus, that floats over the Host UI, reflects live workflow run states, and acts as the primary launcher for the Command Hub.
 _Avoid_: assistant, chatbot, avatar, pet
 
 **Graceful Fallback**:
@@ -57,5 +65,5 @@ The automatic safety state in which the extension restores native Host UI visibi
 _Avoid_: crash handler, safe mode, bypass
 
 **Relation Map**:
-An interactive 2.5D isometric diagram inside the Folder Modal showing workflow calls, error-workflow links, data tables, and connected databases or external systems (derived from n8n credentials and native n8n icons) for the active view.
+An interactive 2.5D isometric diagram on the Workflow tab showing workflow calls, error-workflow links, data tables, and connected databases or external systems (derived from n8n credentials and native n8n icons) for the active view.
 _Avoid_: dependency chart, flow canvas, node graph

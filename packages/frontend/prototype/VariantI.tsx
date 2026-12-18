@@ -14,12 +14,14 @@ const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const GLYPH_GRID: [number, number] = [24 * 3, 7 * 2];
 const pad = (n: number) => String(n).padStart(2, '0');
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const folderClass = (folder?: string) => `vi-f${FOLDERS.indexOf(folder as (typeof FOLDERS)[number]) + 1}`;
+export const folderClass = (folder?: string) => `vi-f${FOLDERS.indexOf(folder as (typeof FOLDERS)[number]) + 1}`;
 
 type Theme = 'dark' | 'light';
 type Tab = 'schedules' | 'endpoints' | 'dashboards';
 type Cell = { day: number; hour: number };
-type Filter = { search: string; folder: string };
+/** folder: names joined with '|', so that a parent folder can stand for its subfolders. only: a Smart Group (J, K, L). */
+export type Filter = { search: string; folder: string; only?: 'on' | 'off' };
+const inFolder = (folder: string, name?: string) => !folder || folder.split('|').includes(name ?? '');
 
 const TABS: [Tab, string][] = [
   ['schedules', 'Schedules'],
@@ -52,7 +54,7 @@ function nextBusy(counts: number[][]): Cell | null {
   return null;
 }
 
-function Switch({ on, name, onClick }: { on: boolean; name: string; onClick: () => void }) {
+export function Switch({ on, name, onClick }: { on: boolean; name: string; onClick: () => void }) {
   return (
     <button type="button" class="vi-switch" role="switch" aria-checked={on} aria-label={`Run ${name}`} onClick={onClick}>
       <span />
@@ -224,18 +226,18 @@ function HourDetail({ cell, jobs, counts, filtered, alwaysOn, onToggle, onOpen }
   );
 }
 
-function Schedules({ search, folder, theme, ascii, onNotify }: Filter & {
+export function Schedules({ search, folder, only, theme, ascii, onNotify }: Filter & {
   theme: Theme;
   ascii: boolean;
   onNotify: (msg: string) => void;
 }) {
   const [jobs, setJobs] = useState(JOBS);
   const [selected, setSelected] = useState<Cell>({ day: NOW.day, hour: NOW.hour });
-  const filtered = Boolean(search || folder);
+  const filtered = Boolean(search || folder || only);
 
   const shown = useMemo(
-    () => jobs.filter((j) => (!folder || j.folder === folder) && j.name.toLowerCase().includes(search)),
-    [jobs, search, folder]
+    () => jobs.filter((j) => inFolder(folder, j.folder) && (!only || j.active === (only === 'on')) && j.name.toLowerCase().includes(search)),
+    [jobs, search, folder, only]
   );
   const timed = shown.filter((j) => !j.always);
   const always = shown.filter((j) => j.always);
@@ -295,12 +297,13 @@ function Schedules({ search, folder, theme, ascii, onNotify }: Filter & {
 
 const KIND: Record<string, string> = { form: 'Form', webhook: 'Webhook', chat: 'Chat' };
 
-function Endpoints({ triggers, search, folder, onNotify }: Pick<VariantSharedProps, 'triggers' | 'onNotify'> & Filter) {
+export function Endpoints({ triggers, search, folder, only, onNotify }: Pick<VariantSharedProps, 'triggers' | 'onNotify'> & Filter) {
   const [env, setEnv] = useState<'prod' | 'test'>('prod');
   const [copied, setCopied] = useState('');
   const matches = triggers.filter(
     (t) =>
-      (!folder || t.folderName === folder) &&
+      inFolder(folder, t.folderName) &&
+      (!only || t.active === (only === 'on')) &&
       `${t.workflowName} ${t.formTitle ?? ''} ${t.productionUrl ?? ''}`.toLowerCase().includes(search)
   );
   const rows = matches.filter((t) => t.productionUrl);
@@ -390,13 +393,13 @@ function Endpoints({ triggers, search, folder, onNotify }: Pick<VariantSharedPro
   );
 }
 
-function Dashboards(props: VariantSharedProps & Filter) {
+export function Dashboards(props: VariantSharedProps & Filter) {
   const [adding, setAdding] = useState(false);
   const [confirming, setConfirming] = useState('');
   const shown = props.dashboards
     .filter(
       (d) =>
-        (!props.folder || d.folderName === props.folder) &&
+        inFolder(props.folder, d.folderName) &&
         `${d.title} ${d.description} ${d.url}`.toLowerCase().includes(props.search)
     )
     .sort((a, b) => Number(b.pinned) - Number(a.pinned));

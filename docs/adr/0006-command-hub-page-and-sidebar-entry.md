@@ -1,6 +1,6 @@
 # ADR-0006: The Command Hub Is a Page Over n8n, With One Sidebar Entry
 
-Status: accepted (amends [ADR-0004](./0004-frontend-bundle-and-shadow-dom.md))
+Status: accepted (amends [ADR-0004](./0004-frontend-bundle-and-shadow-dom.md), amended by [ADR-0007](./0007-command-hub-as-the-single-window.md))
 
 ## Context
 

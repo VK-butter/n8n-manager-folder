@@ -24,3 +24,17 @@ Rejected on the way: many colours at once, large illustrated cards across the pa
 The agreed design is in [docs/specs/command-hub.md](../../../docs/specs/command-hub.md). It adds two things the prototype does not show: the page opens from n8n's left sidebar, and monthly schedules have a tab under the grid.
 
 The 100 schedules here are invented. The number on a real instance has not been checked.
+
+# Round 3: folder tabs of the single window
+
+**Question (2026-12-17):** what do the stacked folder tabs of the one Command Hub window (ADR-0007) look like?
+
+- **J**: one folder holds the Folder Panel and the page, tabs on its top edge.
+- **K**: a stack of folders, the clicked one comes to the front.
+- **L**: the Folder Panel lies beside the folders, and search shares the row with the tabs.
+
+**Answer (2026-12-18):** L, for the frame only: the Folder Panel as its own card, the folder tabs, and the way they overlap.
+
+The pages here are mock-ups. Their look is **not** a design for the real pages: the Folder Panel, the Workflow page and the Schedule page keep the interface that they have. So search also stays in the toolbar of each page, not in the row of the tabs as L shows it.
+
+Seen while building it: a Smart Group such as Drafts leaves the week grid empty, because switched off workflows are not counted. The scope title "All workflows" does not fit the Dashboard tab.

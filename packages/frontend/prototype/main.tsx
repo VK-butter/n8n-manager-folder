@@ -13,11 +13,16 @@ import { PrototypeSwitcher, type VariantKey, type VariantMeta } from './Prototyp
 import { VariantA } from './VariantA.js';
 import { VariantB } from './VariantB.js';
 import { VariantC } from './VariantC.js';
+import { FolderTabs } from './FolderTabs.js';
 import { VariantI } from './VariantI.js';
 import './prototype.css';
 
 // A-C were the first round, kept for comparison. D-H were rejected and removed.
 const VARIANTS: VariantMeta[] = [
+  // Third round: how the stacked folder tabs of the single Command Hub window look (ADR-0007).
+  { key: 'J', label: 'One folder, tabs on its edge' },
+  { key: 'K', label: 'Stack of folders' },
+  { key: 'L', label: 'Panel on the desk, folders beside it' },
   // Agreed with the user: C's week grid first, B's lanes on click, ASCII in the free hours, one calm accent.
   { key: 'I', label: 'Week grid' },
   { key: 'A', label: '3-Tab Command Hub' },
@@ -27,7 +32,7 @@ const VARIANTS: VariantMeta[] = [
 
 function readVariantFromUrl(): VariantKey {
   const raw = new URLSearchParams(window.location.search).get('variant')?.toUpperCase();
-  return VARIANTS.find((v) => v.key === raw)?.key ?? 'I';
+  return VARIANTS.find((v) => v.key === raw)?.key ?? 'J';
 }
 
 function readThemeFromUrl(): 'dark' | 'light' {
@@ -41,6 +46,7 @@ function PrototypeApp() {
   const [asciiEnabled, setAsciiEnabled] = useState(true);
   const [triggers, setTriggers] = useState<ProtoTriggerEntry[]>(INITIAL_TRIGGERS);
   const [dashboards, setDashboards] = useState<ProtoDashboardLink[]>(INITIAL_DASHBOARD_LINKS);
+  const [twoTabs, setTwoTabs] = useState(() => new URLSearchParams(window.location.search).get('tabs') === '2');
   const [toast, setToast] = useState<string | null>(null);
 
   // Layout effect: the ASCII canvas reads theme colours in its own effect, so the attribute must be set first.
@@ -62,6 +68,15 @@ function PrototypeApp() {
     url.searchParams.set('theme', next);
     window.history.replaceState({}, '', url.toString());
   };
+
+  const toggleTabs = () => {
+    setTwoTabs(!twoTabs);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tabs', twoTabs ? '4' : '2');
+    window.history.replaceState({}, '', url.toString());
+  };
+
+  const isFolderRound = variant === 'J' || variant === 'K' || variant === 'L';
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -119,12 +134,15 @@ function PrototypeApp() {
 
   return (
     <>
-      <N8nShellFrame plain={variant === 'I'}>
+      <N8nShellFrame plain={variant === 'I' || isFolderRound} noEntry={isFolderRound}>
         {variant === 'A' && <VariantA {...sharedProps} />}
         {variant === 'B' && <VariantB {...sharedProps} />}
         {variant === 'C' && <VariantC {...sharedProps} />}
         {variant === 'I' && <VariantI {...sharedProps} />}
       </N8nShellFrame>
+
+      {/* Outside the shell, as in n8n. Not keyed by variant, so that tab, scope and search survive a switch. */}
+      {isFolderRound && <FolderTabs {...sharedProps} look={variant} twoTabs={twoTabs} />}
 
       {toast && <div class="proto-toast">{toast}</div>}
 
@@ -136,6 +154,8 @@ function PrototypeApp() {
         onToggleTheme={toggleTheme}
         asciiEnabled={asciiEnabled}
         onToggleAscii={() => setAsciiEnabled((v) => !v)}
+        twoTabs={twoTabs}
+        onToggleTabs={isFolderRound ? toggleTabs : undefined}
       />
     </>
   );
