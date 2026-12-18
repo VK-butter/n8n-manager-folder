@@ -2,6 +2,39 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startPlugin, type HostController } from '../src/host/lifecycle.js';
 
+// Switches that break one part of the window on purpose
+const breaks = vi.hoisted(() => ({ workflowPage: false, closeIcon: false, mascot: false }));
+vi.mock('../src/ui/EmbeddedFolderView.js', async (original) => {
+  const real = await original<typeof import('../src/ui/EmbeddedFolderView.js')>();
+  return {
+    ...real,
+    EmbeddedFolderView: (props: Parameters<typeof real.EmbeddedFolderView>[0]) => {
+      if (breaks.workflowPage) throw new Error('broken page');
+      return real.EmbeddedFolderView(props);
+    },
+  };
+});
+vi.mock('../src/ui/Icons.js', async (original) => {
+  const real = await original<typeof import('../src/ui/Icons.js')>();
+  return {
+    ...real,
+    X: (props: Parameters<typeof real.X>[0]) => {
+      if (breaks.closeIcon) throw new Error('broken frame');
+      return real.X(props);
+    },
+  };
+});
+vi.mock('@n8n-fm/mascot', async (original) => {
+  const real = await original<typeof import('@n8n-fm/mascot')>();
+  return {
+    ...real,
+    mountActopusMascot: (options: Parameters<typeof real.mountActopusMascot>[0]) => {
+      if (breaks.mascot) throw new Error('broken mascot');
+      return real.mountActopusMascot(options);
+    },
+  };
+});
+
 // The Command Hub window: the real plugin on a copy of n8n's page, n8n and the Folder Service behind a stubbed fetch.
 
 const PORTAL = '[data-n8n-folder-portal-host]';
@@ -21,7 +54,7 @@ const WORKFLOWS = [
   { id: 'a', name: 'Report', active: false, isArchived: false, versionId: 'v1', activeVersionId: null, tags: [], updatedAt: '2026-12-01' },
 ];
 
-async function server(input: RequestInfo | URL): Promise<Response> {
+async function server(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = new URL(String(input), 'http://n8n.test');
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
   const path = url.pathname;
@@ -29,6 +62,7 @@ async function server(input: RequestInfo | URL): Promise<Response> {
   if (path === '/rest/workflows') return json({ data: WORKFLOWS, count: WORKFLOWS.length });
   if (path === '/rest/tags' || path === '/rest/credentials') return json({ data: [] });
   if (path === '/rest/settings') return json({ data: { timezone: 'UTC' } });
+  if (path.endsWith('/folders') && init?.method === 'POST') return new Response(JSON.stringify({ message: 'A folder with that name exists.' }), { status: 409 });
   return json({ data: {} });
 }
 
@@ -94,6 +128,7 @@ function storage(name: 'localStorage' | 'sessionStorage') {
 }
 
 beforeEach(() => {
+  Object.assign(breaks, { workflowPage: false, closeIcon: false, mascot: false });
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   document.head.innerHTML = '';
   document.body.innerHTML = HOST;
@@ -376,5 +411,126 @@ describe('the Schedule tab', () => {
     altS();
     await settle();
     expect($<HTMLInputElement>('[data-testid="fm-schedule-page"] input[type="search"]')!.value).toBe('');
+  });
+});
+
+describe('when something breaks', () => {
+  const picked = () => tabs().find((t) => t.getAttribute('aria-selected') === 'true')!.textContent;
+  const altS = () => press({ key: 's', code: 'KeyS', altKey: true });
+  const page = (id: string) => $(`#fm-page-${id}`)!;
+  const banner = (id: string) => page(id).querySelector<HTMLElement>('[data-testid="fm-error-banner"]');
+  const fellBack = () => (console.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls.some((c) => String(c[0]).includes('Graceful Fallback'));
+  async function refuseNewFolder() {
+    $('[data-testid="fm-add-root-folder"]')!.click();
+    await settle();
+    const input = $<HTMLInputElement>('[data-testid="fm-new-folder-input"]')!;
+    input.value = 'Taxes';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    $('[data-testid="fm-new-folder-submit"]')!.click();
+    await settle();
+  }
+
+  it('keeps an error of the Workflow page on its tab, with Try again', async () => {
+    breaks.workflowPage = true;
+    await open();
+    expect(page('workflow').textContent).toContain('This page stopped after an error.');
+    expect(fellBack()).toBe(false);
+    altS();
+    await settle();
+    expect(picked()).toBe('Schedule');
+    expect(page('schedule').querySelector('input[type="search"]')).not.toBeNull();
+    $('[data-testid="fm-view-unassigned"]')!.click();
+    await settle();
+    expect(isOpen()).toBe(true);
+    altA();
+    await settle();
+    breaks.workflowPage = false;
+    [...page('workflow').querySelectorAll('button')].find((b) => b.textContent === 'Try again')!.click();
+    await settle();
+    expect($('[data-testid="fm-embedded-view"]')).not.toBeNull();
+  });
+
+  it('shows a refused Folder Panel action on Schedule, and it can be dismissed', async () => {
+    altS();
+    await settle();
+    await refuseNewFolder();
+    expect(banner('schedule')?.textContent).toContain('A folder with that name exists.');
+    banner('schedule')!.querySelector<HTMLElement>('[aria-label="Dismiss error"]')!.click();
+    await settle();
+    expect(banner('schedule')).toBeNull();
+    expect(page('schedule').querySelector('input[type="search"]')).not.toBeNull();
+  });
+
+  it('shows a refused Folder Panel action on a Workflow page that stopped', async () => {
+    breaks.workflowPage = true;
+    await open();
+    await refuseNewFolder();
+    expect(banner('workflow')?.textContent).toContain('A folder with that name exists.');
+  });
+
+  it('shows no banner on Schedule when the shared data cannot be read', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('/bootstrap') ? new Response('{}', { status: 500 }) : server(input, init)));
+    altS();
+    await settle();
+    expect(page('schedule').textContent).toContain('Try again');
+    expect(banner('schedule')).toBeNull();
+    altA();
+    await settle();
+    expect(banner('workflow')).not.toBeNull();
+  });
+
+  it('sets off the Graceful Fallback when the frame fails in a redraw of its own, and ends the timers of the pages', async () => {
+    altS();
+    await settle();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    breaks.closeIcon = true;
+    $('[data-testid="fm-sidebar-resizer"]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 300 }));
+    await settle();
+    expect(fellBack()).toBe(true);
+    expect(document.querySelector(PORTAL)).toBeNull();
+    expect(document.querySelector('[data-n8n-mascot-host]')).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  describe('the launcher button that stands in for a failed Mascot', () => {
+    const launcher = () => $('[data-testid="fm-static-launcher"]');
+    const route = (path: string) => {
+      const hooks = (window as unknown as { n8nExternalHooks: Record<string, Record<string, Array<(s: unknown, m: unknown) => void>>> }).n8nExternalHooks;
+      window.history.replaceState(null, '', path);
+      hooks.main!.routeChange!.forEach((fn) => fn({}, { to: { path } }));
+    };
+    async function restart(path: string) {
+      plugin.destroy();
+      await settle();
+      document.querySelectorAll('[data-n8n-folder-fallback-toast]').forEach((n) => n.remove());
+      delete (window as unknown as { n8nExternalHooks?: unknown }).n8nExternalHooks;
+      window.history.replaceState(null, '', path);
+      breaks.mascot = true;
+      plugin = startPlugin();
+      await settle();
+    }
+
+    it('shows in n8n and opens the window', async () => {
+      await restart('/home/workflows');
+      launcher()!.click();
+      await settle();
+      expect(isOpen()).toBe(true);
+    });
+
+    it('does not show on the sign-in and set-up pages, and shows once n8n opens', async () => {
+      await restart('/signin');
+      expect(launcher()).toBeNull();
+      route('/setup');
+      await settle();
+      expect(launcher()).toBeNull();
+      route('/home/workflows');
+      await settle();
+      expect(launcher()).not.toBeNull();
+      route('/signin');
+      await settle();
+      expect(launcher()).toBeNull();
+    });
   });
 });

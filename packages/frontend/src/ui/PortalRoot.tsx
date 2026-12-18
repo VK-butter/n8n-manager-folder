@@ -18,7 +18,7 @@ const HUB_TABS: Array<{ id: HubTab; label: string; key: string }> = [
 ];
 
 /** An error while a page is drawn stays on its tab, with Try again. */
-class PageBoundary extends Component<{ onRetry(): void; children: ComponentChildren }, { failed: boolean }> {
+class PageBoundary extends Component<{ onRetry(): void; banner?: ComponentChildren; children: ComponentChildren }, { failed: boolean }> {
   static getDerivedStateFromError = () => ({ failed: true });
   componentDidCatch(err: unknown) {
     console.warn('[n8n-manager-folder] A page of the Command Hub stopped after an error:', err);
@@ -27,6 +27,7 @@ class PageBoundary extends Component<{ onRetry(): void; children: ComponentChild
     if (!this.state.failed) return this.props.children;
     return (
       <div class="fm-page-failed">
+        {this.props.banner}
         <div class="fm-banner" role="alert">
           <span>This page stopped after an error.</span>
           <button
@@ -50,6 +51,7 @@ interface PortalRootProps {
   controller: FolderModalController;
   schedule?: ScheduleTab; // tests that draw the window alone leave it out
   layers?: Layers; // tests that draw the window alone leave it out
+  launcherHidden?: boolean; // on the sign-in and set-up pages, like the Mascot
 }
 
 function ErrorBanner({ error, onDismiss }: { error: string; onDismiss: () => void }) {
@@ -169,7 +171,7 @@ function TagsEditorModal({
   );
 }
 
-export function PortalRoot({ snapshot, controller, schedule, layers: given }: PortalRootProps) {
+export function PortalRoot({ snapshot, controller, schedule, layers: given, launcherHidden }: PortalRootProps) {
   const [own] = useState(createLayers);
   const layers = given ?? own;
   const { modal } = snapshot;
@@ -188,6 +190,11 @@ export function PortalRoot({ snapshot, controller, schedule, layers: given }: Po
   if (!snapshot.modalOpen) drawn.current.clear();
   else drawn.current.add(pickedTab);
   const isDrawn = (tab: HubTab) => drawn.current.has(tab);
+  // What the Folder Panel was refused shows on every page. Schedule has its own message when the shared data cannot be read.
+  const banner = (page: HubTab) =>
+    snapshot.error && snapshot.modal.kind === 'none' && (page === 'workflow' || snapshot.error !== snapshot.loadError) ? (
+      <ErrorBanner error={snapshot.error} onDismiss={() => controller.dismissError()} />
+    ) : null;
 
   const onTabKey = (e: KeyboardEvent) => {
     const at = tabs.findIndex((t) => t.id === pickedTab);
@@ -305,7 +312,7 @@ export function PortalRoot({ snapshot, controller, schedule, layers: given }: Po
 
   return (
     <LayersContext.Provider value={layers}>
-      {snapshot.mascotFallback && !snapshot.modalOpen && (
+      {snapshot.mascotFallback && !launcherHidden && !snapshot.modalOpen && (
         <button
           type="button"
           class="fm-static-launcher"
@@ -395,7 +402,7 @@ export function PortalRoot({ snapshot, controller, schedule, layers: given }: Po
                   aria-labelledby="fm-tab-workflow"
                   hidden={pickedTab !== 'workflow'}
                 >
-                  <PageBoundary onRetry={() => void controller.refreshData()}>
+                  <PageBoundary onRetry={() => void controller.refreshData()} banner={banner('workflow')}>
                     <EmbeddedFolderView
                       snapshot={snapshot}
                       controller={controller}
@@ -412,6 +419,7 @@ export function PortalRoot({ snapshot, controller, schedule, layers: given }: Po
                     data-testid="fm-schedule-page"
                     hidden={pickedTab !== 'schedule'}
                   >
+                    {banner('schedule')}
                     <PageBoundary onRetry={() => schedule.reload()}>
                       <ScheduleTabView schedule={schedule} />
                     </PageBoundary>
