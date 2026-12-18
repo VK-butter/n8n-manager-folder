@@ -19,7 +19,7 @@ import {
   type PrefsPort,
 } from '../src/domain/folder-modal-controller.js';
 import { collectFolderSubtreeIds, computeReorderedSiblingIds } from '../src/domain/folder-paths.js';
-import type { WorkflowDependenciesMap } from '../src/domain/relation-graph.js';
+import type { CredentialAssetInfo, WorkflowDependenciesMap } from '../src/domain/relation-graph.js';
 import type { N8nTag, WorkflowSummary } from '../src/domain/workflows.js';
 import { DEFAULT_PREFS, loadPrefs, type ActiveFolderView, type ViewPreferences } from '../src/host/prefs.js';
 
@@ -286,6 +286,23 @@ describe('FolderModalController', () => {
     expect(controller.getSnapshot().error).toBe('Folder Service down');
     controller.dismissError();
     expect(controller.getSnapshot().error).toBeNull();
+  });
+
+  it('shows the workflows without waiting for the credential types, then adds the credentials', async () => {
+    // n8n's node type list is about 17 MB of JSON: reading it took 3 to 5 seconds before any workflow showed
+    const { controller, n8nHost } = createHarness({
+      workflows: [{ id: 'w1', name: 'etl__orders', active: true, isArchived: false, updatedAt: '2026-12-17T01:00:00Z', tags: [] }],
+    });
+    let give: (v: Record<string, CredentialAssetInfo>) => void = () => {};
+    n8nHost.getCredentialAssets = vi.fn(() => new Promise<Record<string, CredentialAssetInfo>>((r) => (give = r)));
+
+    controller.openHub();
+    await vi.waitFor(() => expect(controller.getSnapshot().visibleWorkflows.map((w) => w.id)).toEqual(['w1']), { timeout: 500 });
+    expect(controller.getSnapshot().loading).toBe(false);
+    expect(n8nHost.getCredentialAssets).toHaveBeenCalledTimes(1);
+
+    give({ c1: { id: 'c1', name: 'Orders DB', type: 'postgres', category: 'database' } });
+    await vi.waitFor(() => expect(controller.getSnapshot().credentialsById.c1?.category).toBe('database'), { timeout: 500 });
   });
 
   it('recovers on the next refresh after data that it cannot use', async () => {
@@ -1005,7 +1022,7 @@ describe('#23 credential asset hydration, persisted toggles, and resource breakd
     controller.openHub();
     await controller.refreshData();
     expect(getCredentialAssets).toHaveBeenCalled();
-    expect(controller.getSnapshot().credentialsById['c-db']?.category).toBe('database');
+    await vi.waitFor(() => expect(controller.getSnapshot().credentialsById['c-db']?.category).toBe('database'));
     expect(controller.getSnapshot().scopeResourceCounts).toEqual({
       dataTables: 1,
       credentials: 3,
@@ -1020,7 +1037,7 @@ describe('#23 credential asset hydration, persisted toggles, and resource breakd
     await controller.refreshData();
     expect(controller.getSnapshot().error).toBeNull();
     expect(controller.getSnapshot().loadError).toBeNull();
-    expect(controller.getSnapshot().credentialsById).toEqual({});
+    await vi.waitFor(() => expect(controller.getSnapshot().credentialsById).toEqual({}));
   });
 
   it('persists showDataTables and showCredentials in ViewPreferences defaulting to false', () => {
