@@ -307,14 +307,14 @@ export class N8nRestClient implements N8nHostPort {
     return [...all.values()];
   }
 
-  /** Adds the rows to `all`, 100 per request, and returns how many n8n says there are. */
+  /**
+   * Adds the rows to `all`, 100 per request, and returns how many n8n says there are.
+   * The first page gives the count; the other pages are asked for together, so many workflows cost two round trips, not one per page.
+   */
   private async readPages(all: Map<string, RawWorkflow>, select?: string[]): Promise<number> {
     const take = 100;
     const pages = 50;
-    let skip = 0;
-    let count = 0;
-
-    for (let page = 0; page < pages; page += 1) {
+    const page = async (skip: number) => {
       const qs = new URLSearchParams({
         take: String(take),
         skip: String(skip),
@@ -326,13 +326,20 @@ export class N8nRestClient implements N8nHostPort {
         {},
         'Failed to list workflows',
       );
-      const rows = Array.isArray(json.data) ? json.data : [];
-      for (const row of rows) all.set(String(row.id), row);
-      skip += take;
-      count = Math.min(json.count ?? 0, pages * take);
-      if (rows.length < take || (typeof json.count === 'number' && skip >= json.count)) break;
+      return { rows: Array.isArray(json.data) ? json.data : [], count: json.count };
+    };
+
+    const first = await page(0);
+    const read = [first];
+    if (typeof first.count === 'number') {
+      const n = Math.min(Math.ceil(first.count / take), pages);
+      if (first.rows.length === take) read.push(...(await Promise.all(Array.from({ length: n - 1 }, (_, i) => page((i + 1) * take)))));
+    } else {
+      // Without a count, the only sign of the end is a short page
+      for (let p = 1, last = first; p < pages && last.rows.length === take; p += 1) read.push((last = await page(p * take)));
     }
-    return count;
+    for (const { rows } of read) for (const row of rows) all.set(String(row.id), row);
+    return typeof first.count === 'number' ? Math.min(first.count, pages * take) : all.size;
   }
 
   async listWorkflows(tagsHint?: N8nTag[]): Promise<WorkflowSummary[]> {

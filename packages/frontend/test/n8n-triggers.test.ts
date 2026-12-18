@@ -282,6 +282,31 @@ describe('a workflow list that changes between two pages', () => {
   });
 });
 
+describe('a long workflow list', () => {
+  it('asks for the pages after the first at the same time, not one after another', async () => {
+    // Production had 768 workflows: one page after another cost 8 round trips before anything showed.
+    const rows = Array.from({ length: 800 }, (_, i) => ({ id: `w${i}`, name: `w${i}` }));
+    let inFlight = 0;
+    let most = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = new URL(url, 'http://x');
+        const skip = Number(u.searchParams.get('skip'));
+        const take = Number(u.searchParams.get('take'));
+        most = Math.max(most, ++inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight -= 1;
+        return { ok: true, status: 200, json: async () => ({ count: 800, data: rows.slice(skip, skip + take) }) } as Response;
+      }),
+    );
+    const list = await new N8nRestClient().listWorkflows();
+    expect(new Set(list.map((w) => w.id)).size).toBe(800);
+    expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(8);
+    expect(most).toBeGreaterThanOrEqual(4);
+  });
+});
+
 describe('N8nRestClient.activateVersion', () => {
   it('activates exactly the version it was given, and fails when n8n answers 404', async () => {
     const { calls } = stubFetch([], { a: { ok: 1 } });
