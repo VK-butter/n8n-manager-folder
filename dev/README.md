@@ -1,6 +1,6 @@
 # Local Development Harness (n8n CE + Caddy + Folder Service)
 
-This harness runs an unregistered, offline-safe `n8n` Community Edition instance behind Caddy on `http://localhost:8088`, routing `/_folder-manager/*` to the **Folder Service** on the same origin and loading the single embedded bundle (Folder Manager Float Modal + Actopus launcher) via `EXTERNAL_FRONTEND_HOOKS_URLS=/_folder-manager/plugin.js`.
+This harness runs an unregistered, offline-safe `n8n` Community Edition instance behind Caddy on `http://localhost:8088`, routing `/_folder-manager/*` to the **Folder Service** on the same origin and loading the single embedded bundle (the Command Hub window + the Actopus Mascot) via `EXTERNAL_FRONTEND_HOOKS_URLS=/_folder-manager/plugin.js`.
 
 ## Quick Start
 

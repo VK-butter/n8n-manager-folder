@@ -190,9 +190,10 @@ export function PortalRoot({ snapshot, controller, schedule, layers: given, laun
   if (!snapshot.modalOpen) drawn.current.clear();
   else drawn.current.add(pickedTab);
   const isDrawn = (tab: HubTab) => drawn.current.has(tab);
-  // What the Folder Panel was refused shows on every page. Schedule has its own message when the shared data cannot be read.
+  // What the Folder Panel was refused shows on every page, any other error on Workflow only. Schedule has its own
+  // message when the shared data cannot be read.
   const banner = (page: HubTab) =>
-    snapshot.error && snapshot.modal.kind === 'none' && (page === 'workflow' || snapshot.error !== snapshot.loadError) ? (
+    snapshot.error && snapshot.modal.kind === 'none' && (page === 'workflow' || snapshot.errorOnEveryTab) ? (
       <ErrorBanner error={snapshot.error} onDismiss={() => controller.dismissError()} />
     ) : null;
 

@@ -103,6 +103,18 @@ export interface BreadcrumbItem {
 
 export type HubTab = 'workflow' | 'schedule';
 
+/** Actions of the Folder Panel, whose failure shows on whichever tab is in front. */
+const FOLDER_PANEL_ACTIONS = new Set([
+  'createFolder',
+  'renameFolder',
+  'reorderFolder',
+  'confirmDeleteFolder',
+  'assignWorkflow',
+  'togglePin',
+  'saveSmartGroup',
+  'deleteSmartGroup',
+]);
+
 export interface CommandHubSnapshot {
   loading: boolean;
   busyAction: string | null;
@@ -128,6 +140,7 @@ export interface CommandHubSnapshot {
   prefs: ViewPreferences;
   modal: CommandHubDialogState;
   loadError: string | null; // why the last refresh failed; `error` is also about other actions, and silent on a 401
+  errorOnEveryTab: boolean; // `error` comes from the Folder Panel, so it shows on every tab; else on Workflow only
 
   // Derived view state
   foldersById: Map<string, ManagedFolder>;
@@ -231,6 +244,7 @@ interface RawState {
   prefs: ViewPreferences;
   modal: CommandHubDialogState;
   loadError: string | null;
+  errorOnEveryTab: boolean;
 }
 
 export interface CommandHubControllerOptions {
@@ -450,6 +464,7 @@ export class CommandHubController {
       })(),
       modal: { kind: 'none' },
       loadError: null,
+      errorOnEveryTab: false,
     };
     this.snapshot = computeSnapshot(this.raw);
   }
@@ -467,6 +482,7 @@ export class CommandHubController {
 
   private commit(patch: Partial<RawState>): void {
     const raw = { ...this.raw, ...patch };
+    if ('error' in patch && !('errorOnEveryTab' in patch)) raw.errorOnEveryTab = false;
     const scope = resolveFolderScope(raw.activeView, raw);
     if (scope !== raw.activeView) {
       // The picked folder or Smart Group is gone, for example deleted by a colleague.
@@ -497,6 +513,7 @@ export class CommandHubController {
       this.commit({
         busyAction: null,
         error: err instanceof Error ? err.message : 'Action failed',
+        errorOnEveryTab: FOLDER_PANEL_ACTIONS.has(actionName),
       });
       return false;
     }
@@ -594,7 +611,7 @@ export class CommandHubController {
   openHub(hubTab: HubTab = 'workflow'): void {
     if (this.opts.isAuthenticatedPath && !this.opts.isAuthenticatedPath()) return;
     this.opts.onModalOpenChange?.(true);
-    void this.refreshData(); // first, so that a page drawn by the opening can wait for it
+    void this.refreshData(true); // first, so that a page drawn by the opening can wait for it
     this.commit({ modalOpen: true, hubTab });
   }
 
@@ -691,8 +708,11 @@ export class CommandHubController {
     });
   }
 
-  /** A call during a refresh makes it run once more, because the running one may have read the older state. */
-  async refreshData(): Promise<void> {
+  /**
+   * A call during a refresh makes it run once more, because the running one may have read the older state.
+   * `opening`: the Command Hub opens with this refresh, before the open state is committed.
+   */
+  async refreshData(opening = false): Promise<void> {
     if (this.loadingPromise) {
       this.loadAgain = true;
       return this.loadingPromise;
@@ -705,7 +725,7 @@ export class CommandHubController {
         do {
           this.loadAgain = false;
           readFrom = Date.now();
-          loaded = await this.loadOnce();
+          loaded = await this.loadOnce(opening || this.raw.modalOpen);
         } while (this.loadAgain);
         if (loaded) this.opts.onRefreshed?.(readFrom);
       } finally {
@@ -716,13 +736,13 @@ export class CommandHubController {
     return this.loadingPromise;
   }
 
-  private async loadOnce(): Promise<boolean> {
+  private async loadOnce(hubOpen: boolean): Promise<boolean> {
     this.commit({ loading: true, error: null });
     try {
       const [boot, tags, mcpEnabled] = await Promise.all([
         this.opts.folderService.bootstrap(),
         this.opts.n8nHost.listTags(),
-        this.raw.modalOpen && this.opts.n8nHost.getMcpEnabled
+        hubOpen && this.opts.n8nHost.getMcpEnabled
           ? this.opts.n8nHost.getMcpEnabled().catch(() => false)
           : Promise.resolve(this.raw.mcpEnabled),
       ]);

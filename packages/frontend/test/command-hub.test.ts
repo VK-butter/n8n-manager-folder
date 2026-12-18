@@ -394,7 +394,8 @@ describe('loading', () => {
       await open();
       expect(calls.filter((c) => c.endsWith('/bootstrap'))).toHaveLength(i);
       expect(reads()).toBe(i);
-      expect(calls.filter((c) => c.endsWith('/settings'))).toHaveLength(i);
+      // the time zone at every opening, and once more at the first for the MCP setting of Workflow
+      expect(calls.filter((c) => c.endsWith('/settings'))).toHaveLength(i + 1);
       altS();
     }
   });
