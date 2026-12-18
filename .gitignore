@@ -7,3 +7,5 @@ dist/
 dev/data/
 .DS_Store
 coverage/
+dev/.seed.json
+dev/.perf-owner.env

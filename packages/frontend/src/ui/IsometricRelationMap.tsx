@@ -93,7 +93,6 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
     origY: number;
     moved: boolean;
   }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0, moved: false });
-  const edgePathRefs = useRef<Map<string, SVGPathElement>>(new Map());
   const packetCircleRefs = useRef<Map<string, SVGCircleElement>>(new Map());
 
   const viewWidth = 880;
@@ -109,6 +108,24 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
     () => new Map(layout.nodes.map((n) => [n.node.id, n])),
     [layout.nodes],
   );
+
+  // Each cable is one quadratic curve: start, bend, end.
+  const curves = useMemo(() => {
+    const map = new Map<string, { x0: number; y0: number; cx: number; cy: number; x1: number; y1: number }>();
+    for (const edge of graph.edges) {
+      const src = nodeById.get(edge.source);
+      const dst = nodeById.get(edge.target);
+      if (!src || !dst) continue;
+      const start = isoProject(src.gx, src.gy, 14);
+      const end = isoProject(dst.gx, dst.gy, 14);
+      map.set(edge.id, {
+        x0: start.x, y0: start.y, x1: end.x, y1: end.y,
+        cx: (start.x + end.x) / 2,
+        cy: (start.y + end.y) / 2 - (edge.kind === 'errorWorkflow' ? 24 : 14),
+      });
+    }
+    return map;
+  }, [graph.edges, nodeById]);
 
   const focusId = hoveredId ?? selectedNodeId;
   const incidentEdgeIds = useMemo(() => {
@@ -130,7 +147,8 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
     return set;
   }, [graph.edges, focusId]);
 
-  // Pooled RAF loop animating luminous packets via SVG path.getPointAtLength.
+  // Pooled RAF loop animating luminous packets. The point is worked out from the curve: asking the browser
+  // (getTotalLength, getPointAtLength) cost about 28 ms a frame for 300 cables on a slow CPU.
   useEffect(() => {
     if (paused || graph.edges.length === 0 || typeof requestAnimationFrame === 'undefined') {
       return;
@@ -146,19 +164,18 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
       simTime += dt;
 
       graph.edges.forEach((edge, idx) => {
-        const pathEl = edgePathRefs.current.get(edge.id);
+        const c = curves.get(edge.id);
         const dotEl = packetCircleRefs.current.get(edge.id);
-        if (!pathEl || !dotEl || typeof pathEl.getTotalLength !== 'function') return;
-
-        const total = pathEl.getTotalLength();
-        if (!total || !Number.isFinite(total)) return;
+        if (!c || !dotEl) return;
 
         const meta = EDGE_META[edge.kind];
         const boost = incidentEdgeIds.has(edge.id) ? 1.9 : 1;
-        const progress = (simTime * meta.speed * boost + idx * 0.27) % 1;
-        const pt = pathEl.getPointAtLength(progress * total);
-        dotEl.setAttribute('cx', pt.x.toFixed(1));
-        dotEl.setAttribute('cy', pt.y.toFixed(1));
+        // ponytail: even steps along t, not along the length, so a packet runs a little faster mid-cable
+        const t = (simTime * meta.speed * boost + idx * 0.27) % 1;
+        const a = (1 - t) * (1 - t);
+        const b = 2 * (1 - t) * t;
+        dotEl.setAttribute('cx', (a * c.x0 + b * c.cx + t * t * c.x1).toFixed(1));
+        dotEl.setAttribute('cy', (a * c.y0 + b * c.cy + t * t * c.y1).toFixed(1));
       });
 
       rafId = requestAnimationFrame(tick);
@@ -166,7 +183,7 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [paused, graph.edges, incidentEdgeIds]);
+  }, [paused, graph.edges, curves, incidentEdgeIds]);
 
   const activeNode =
     (selectedNodeId ? nodeById.get(selectedNodeId)?.node : null) ??
@@ -363,19 +380,16 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
             {graph.edges.map((edge) => {
               const src = nodeById.get(edge.source);
               const dst = nodeById.get(edge.target);
-              if (!src || !dst) return null;
+              const c = curves.get(edge.id);
+              if (!src || !dst || !c) return null;
 
               const meta = EDGE_META[edge.kind];
               const isGhost = src.node.kind === 'external-workflow' || dst.node.kind === 'external-workflow';
               const isFocused = focusId ? incidentEdgeIds.has(edge.id) : true;
 
-              const start = isoProject(src.gx, src.gy, 14);
-              const end = isoProject(dst.gx, dst.gy, 14);
-              const midX = (start.x + end.x) / 2;
-              const midY = (start.y + end.y) / 2 - (edge.kind === 'errorWorkflow' ? 24 : 14);
-              const d = `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} Q ${midX.toFixed(1)} ${midY.toFixed(1)} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
-              const initPtX = ((start.x + 2 * midX + end.x) / 4).toFixed(1);
-              const initPtY = ((start.y + 2 * midY + end.y) / 4).toFixed(1);
+              const d = `M ${c.x0.toFixed(1)} ${c.y0.toFixed(1)} Q ${c.cx.toFixed(1)} ${c.cy.toFixed(1)} ${c.x1.toFixed(1)} ${c.y1.toFixed(1)}`;
+              const initPtX = ((c.x0 + 2 * c.cx + c.x1) / 4).toFixed(1);
+              const initPtY = ((c.y0 + 2 * c.cy + c.y1) / 4).toFixed(1);
 
               return (
                 <g
@@ -385,10 +399,6 @@ export function IsometricRelationMap(props: IsometricRelationMapProps) {
                   {/* Halo backing */}
                   <path d={d} class="fm-iso-cable-halo" />
                   <path
-                    ref={(el) => {
-                      if (el) edgePathRefs.current.set(edge.id, el);
-                      else edgePathRefs.current.delete(edge.id);
-                    }}
                     d={d}
                     class="fm-iso-cable"
                     stroke={meta.strokeVar}

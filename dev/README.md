@@ -36,3 +36,18 @@ $res.Content | Select-String -Pattern "plugin\.js"
 ```powershell
 docker compose -f dev/docker-compose.yml down -v
 ```
+
+## Many Workflows (performance)
+
+A second stack on `http://localhost:8090` (compose project `perf`), with fake workflows shaped like production
+(9 of 10 archived, some on a Schedule, some calling each other):
+
+```powershell
+docker compose -p perf -f dev/docker-compose.yml -f dev/docker-compose.perf.yml up -d --build
+node dev/seed-workflows.mjs 800 9 > dev/.seed.json
+docker cp dev/.seed.json perf-n8n-1:/tmp/seed.json
+docker exec perf-n8n-1 n8n import:workflow --input=/tmp/seed.json
+```
+
+Create the owner on `http://localhost:8090`, then run `dev/measure-open-hub.pw.js` in a signed-in Playwright page
+(it opens the Command Hub and reports the time to the Relation Map, the requests, long tasks and a CPU profile).

@@ -1,0 +1,11 @@
+# Separate stack for performance checks with many workflows, beside the usual one on 8088.
+#   docker compose -p perf -f dev/docker-compose.yml -f dev/docker-compose.perf.yml up -d --build
+#   node dev/seed-workflows.mjs 300 > dev/.seed.json   (then see dev/README.md, "Many workflows")
+services:
+  n8n:
+    environment:
+      - N8N_EDITOR_BASE_URL=http://localhost:8090/
+      - WEBHOOK_URL=http://localhost:8090/
+  caddy:
+    ports: !override
+      - "127.0.0.1:8090:8088"

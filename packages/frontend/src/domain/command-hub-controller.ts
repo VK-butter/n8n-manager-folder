@@ -414,6 +414,7 @@ export class CommandHubController {
   private listeners = new Set<(snapshot: CommandHubSnapshot) => void>();
   private loadingPromise: Promise<void> | null = null;
   private loadAgain = false;
+  private credentialsLoading = false;
 
   constructor(private readonly opts: CommandHubControllerOptions) {
     this.raw = {
@@ -718,15 +719,12 @@ export class CommandHubController {
   private async loadOnce(): Promise<boolean> {
     this.commit({ loading: true, error: null });
     try {
-      const [boot, tags, mcpEnabled, credentialsById] = await Promise.all([
+      const [boot, tags, mcpEnabled] = await Promise.all([
         this.opts.folderService.bootstrap(),
         this.opts.n8nHost.listTags(),
         this.raw.modalOpen && this.opts.n8nHost.getMcpEnabled
           ? this.opts.n8nHost.getMcpEnabled().catch(() => false)
           : Promise.resolve(this.raw.mcpEnabled),
-        this.raw.modalOpen && this.opts.n8nHost.getCredentialAssets
-          ? this.opts.n8nHost.getCredentialAssets().catch(() => ({}))
-          : Promise.resolve(this.raw.credentialsById),
       ]);
       const workflows = await this.opts.n8nHost.listWorkflows(tags);
       let dependenciesByWorkflow: WorkflowDependenciesMap = {};
@@ -757,8 +755,8 @@ export class CommandHubController {
         workflows,
         dependenciesByWorkflow,
         mcpEnabled,
-        credentialsById,
       });
+      void this.loadCredentials();
       return true;
     } catch (err) {
       const status = (err as { status?: number }).status;
@@ -773,6 +771,20 @@ export class CommandHubController {
         this.commit({ loading: false, error, loadError: error });
       }
       return false;
+    }
+  }
+
+  /**
+   * The credentials, with the kind of system each is for. Not awaited by a refresh: the first time, it reads n8n's
+   * node type list (about 17 MB of JSON), which took seconds before any workflow showed.
+   */
+  private async loadCredentials(): Promise<void> {
+    if (this.credentialsLoading || !this.raw.modalOpen || !this.opts.n8nHost.getCredentialAssets) return;
+    this.credentialsLoading = true;
+    try {
+      this.commit({ credentialsById: await this.opts.n8nHost.getCredentialAssets().catch(() => ({})) });
+    } finally {
+      this.credentialsLoading = false;
     }
   }
 
