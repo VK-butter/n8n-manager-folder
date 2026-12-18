@@ -1,7 +1,7 @@
 import type { VNode } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ManagedFolder } from '@n8n-fm/shared';
-import { Search, X } from '../ui/Icons.js';
+import { Search } from '../ui/Icons.js';
 import { buildFolderPathLabel } from '../domain/folder-paths.js';
 import { byName, HourDetail, Switch, type FolderLook } from './HourDetail.js';
 import { pad } from './schedule-rules.js';
@@ -18,8 +18,7 @@ export interface SchedulesViewProps {
   error: string | null;
   onToggle(id: string): Promise<void>; // rejects with a readable message
   onOpen(id: string): void;
-  onRetry(): void;
-  onClose(): void;
+  onRetry(): void; // also moves focus, as the button goes away
   now?: () => Date; // for tests
 }
 
@@ -272,7 +271,6 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
   const { folders, status, now = systemNow } = props;
   const [query, setQuery] = useState('');
   const [pickedFolder, setPickedFolder] = useState(ALL);
-  const title = useRef<HTMLHeadingElement>(null);
   const loaded = useRef(false);
   if (status === 'ready') loaded.current = true; // from now on, loading and errors keep the page
 
@@ -292,19 +290,13 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
     message = 'No schedule matches. Try another name or choose all folders.';
   }
 
-  const retry = () => {
-    title.current?.focus(); // the button goes away, and focus must not fall to the n8n page behind
-    props.onRetry();
-  };
-
   return (
     <div class="ch-root" data-theme={props.theme}>
       <header class="ch-top">
-        <h1 ref={title} tabIndex={-1}>
-          Command Hub{' '}
+        <h1>
+          Schedules{' '}
           <span>
-            Schedules
-            {loaded.current && `, times in ${props.timeZone}`}
+            {loaded.current && `Times in ${props.timeZone}`}
             {loaded.current && props.unknownZone && `. This browser does not know ${props.unknownZone}.`}
           </span>
         </h1>
@@ -321,15 +313,12 @@ export function SchedulesView(props: SchedulesViewProps): VNode {
             <input type="search" placeholder="Search" aria-label="Search workflows" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
           </label>
         </div>
-        <button type="button" class="ch-btn ch-close" aria-label="Close Command Hub" title="Close" onClick={props.onClose}>
-          <X size={16} aria-hidden="true" />
-        </button>
       </header>
       <div class="ch-panel">
         {status === 'error' && (
           <div class="ch-alert" role="alert">
             <p>{props.error ?? 'The schedules could not be loaded.'}</p>
-            <button type="button" class="ch-btn" onClick={retry}>Try again</button>
+            <button type="button" class="ch-btn" onClick={props.onRetry}>Try again</button>
           </div>
         )}
         {/* Always there: a screen reader says only what changes in an element that it knows */}

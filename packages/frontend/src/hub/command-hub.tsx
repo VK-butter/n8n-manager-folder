@@ -1,22 +1,20 @@
-import { Component, render, type ComponentChildren } from 'preact';
+// The Schedule tab of the Command Hub: what runs when. The window draws it; this module holds its data and its switches.
+import { useEffect, useState } from 'preact/hooks';
 import type { FolderModalSnapshot } from '../domain/folder-modal-controller.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import type { N8nRestClient, TriggerNode } from '../host/n8n-client.js';
-import { HUB_HOST_ATTR, injectShadowStyles } from '../host/host-runtime.js';
-import { contained, isFocusLost, isForHost, mountSidebarEntry, warn, watchHostTheme, watchPageArea } from './host-layout.js';
-import hubCss from './hub.css?inline';
 import { readScheduleRules } from './schedule-rules.js';
 import { SchedulesView, type SchedulesViewProps } from './SchedulesView.js';
 import { buildJobs, usableZone } from './week.js';
 
-export interface CommandHubDeps {
-  nonce: string;
+export interface ScheduleTabDeps {
   n8nApi: Pick<N8nRestClient, 'listTriggers' | 'getInstanceTimezone' | 'getPublished'>;
   shared(): Pick<FolderModalSnapshot, 'workflows' | 'folders' | 'assignments' | 'error'>;
   refreshShared(): Promise<void>; // ends after a refresh that started with or after this call; never rejects
+  whenRefreshed(): Promise<void>; // ends when no refresh is running, and starts none
   switchWorkflow(workflow: WorkflowSummary, on: boolean, versionId?: string): Promise<void>;
   openWorkflow(id: string): void;
-  onOpenChange(open: boolean): void;
+  focusHome(): void; // the picked tab, where focus goes when the button that had it goes away
 }
 
 type Nodes = TriggerNode[] | null;
@@ -67,37 +65,13 @@ function createVersions() {
   };
 }
 
-class PageBoundary extends Component<{ onError(err: unknown): void; children: ComponentChildren }, { failed: boolean }> {
-  static getDerivedStateFromError = () => ({ failed: true });
-  componentDidCatch(err: unknown) {
-    this.props.onError(err);
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
-const KEY_EVENTS = ['keydown', 'keyup', 'copy', 'cut', 'paste'];
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-const codeOf = (e: Event) => (e as KeyboardEvent).code || (e as KeyboardEvent).key;
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-export function createCommandHub(deps: CommandHubDeps): {
-  toggle(): void;
-  close(): void;
-  isOpen(): boolean;
-  sharedChanged(readFrom: number): void; // readFrom: when the reading of the new workflow list began
-  forget(workflowId: unknown): void; // it was published outside the hub
-  destroy(): void;
-} {
-  let page: {
-    host: HTMLElement;
-    shadow: ShadowRoot;
-    focusBefore: Element | null;
-    lastFocus?: HTMLElement; // in the page
-    area?: ReturnType<typeof watchPageArea>;
-    stopTheme?: () => void;
-  } | null = null;
+export type ScheduleTab = ReturnType<typeof createScheduleTab>;
+
+export function createScheduleTab(deps: ScheduleTabDeps) {
+  let shown = false; // brought to the front in this opening of the window
   let status: SchedulesViewProps['status'] = 'loading';
   let error: string | null = null;
   let theme: SchedulesViewProps['theme'] = 'dark';
@@ -109,54 +83,10 @@ export function createCommandHub(deps: CommandHubDeps): {
   let refreshing = 0; // own calls of refreshShared that are running
   const versions = createVersions();
   const switching = new Map<string, boolean>(); // workflow id -> a list can still be from before its switch-off
-
-  const close = contained(() => {
-    if (!page) return;
-    const { host, shadow, focusBefore, area, stopTheme } = page;
-    const hadFocus = document.activeElement === host || document.activeElement === document.body;
-    page = null;
-    request += 1;
-    triggers = null;
-    jobs = [];
-    status = 'loading';
-    error = null;
-    host.remove();
-    area?.stop();
-    stopTheme?.();
-    contained(() => render(null, shadow), () => {})();
-    entry.setCurrent(false);
-    deps.onOpenChange(false);
-    if (hadFocus && focusBefore?.isConnected) (focusBefore as HTMLElement).focus({ preventScroll: true });
-  }, () => {});
-  const fail = (err: unknown) => {
-    warn(err);
-    close();
-  };
+  const listeners = new Set<() => void>();
+  const draw = () => listeners.forEach((fn) => fn());
 
   const shownZone = () => (zone && usableZone(zone) ? zone : browserZone());
-
-  const draw = contained(() => {
-    if (!page) return;
-    render(
-      // Closing has to wait until Preact has finished the render that failed.
-      <PageBoundary onError={(err) => queueMicrotask(() => page && fail(err))}>
-        <SchedulesView
-          jobs={jobs}
-          folders={deps.shared().folders}
-          timeZone={shownZone()}
-          unknownZone={zone && !usableZone(zone) ? zone : undefined}
-          theme={theme}
-          status={status}
-          error={error}
-          onToggle={switchJob}
-          onOpen={openWorkflow}
-          onRetry={reload}
-          onClose={close}
-        />
-      </PageBoundary>,
-      page.shadow,
-    );
-  }, close);
 
   /**
    * Forgets the version of every workflow that now runs another one. Seeing the same version run is no reason: a switch-off
@@ -187,16 +117,17 @@ export function createCommandHub(deps: CommandHubDeps): {
     jobs = buildJobs(known, nodes, assignments, shownZone());
   };
 
-  const load = async (refresh: boolean) => {
+  /** wait: after the refresh that is running, if any. refresh: after a refresh of its own. */
+  const load = async (how: 'wait' | 'refresh' | 'now') => {
     const mine = (request += 1);
-    const isOld = () => !page || mine !== request;
+    const isOld = () => !shown || mine !== request;
     status = 'loading';
     error = null;
     try {
-      if (refresh) {
+      if (how !== 'now') {
         draw();
         refreshing += 1;
-        await deps.refreshShared().finally(() => (refreshing -= 1));
+        await (how === 'refresh' ? deps.refreshShared() : deps.whenRefreshed()).finally(() => (refreshing -= 1));
         if (isOld()) return;
       }
       const shared = deps.shared();
@@ -205,7 +136,7 @@ export function createCommandHub(deps: CommandHubDeps): {
       draw();
       const [read, readZone] = await Promise.all([
         deps.n8nApi.listTriggers(shared.workflows),
-        refresh || !zone
+        how !== 'now' || !zone // once per opening, and on Try again
           ? deps.n8nApi.getInstanceTimezone().catch((err: unknown) => {
               if (zone) return zone;
               throw err;
@@ -224,12 +155,12 @@ export function createCommandHub(deps: CommandHubDeps): {
     }
     draw();
   };
-  const reload = () => void load(true).catch(fail);
-
-  const openWorkflow = contained((id: string) => {
-    close();
-    deps.openWorkflow(id);
-  }, close);
+  const warnOf = (err: unknown) => console.warn('[n8n-manager-folder] Schedule stopped after an error:', err);
+  const reload = () => {
+    deps.focusHome(); // the button goes away, and focus must not fall to the n8n page behind
+    void load('refresh').catch(warnOf);
+  };
+  const openWorkflow = (id: string) => deps.openWorkflow(id);
 
   /** Rejects with a message for the user. */
   const switchJob = async (id: string) => {
@@ -238,7 +169,7 @@ export function createCommandHub(deps: CommandHubDeps): {
     if (!job || !workflow) throw new Error('It is no longer in n8n.');
     const on = !job.active; // the opposite of what the user saw
     if (switching.has(id)) throw new Error('It is still being switched. Try again in a moment.');
-    const openedAs = page;
+    const openedAs = opening;
     const isCurrent = status === 'ready'; // otherwise the hour on screen can be from another version than the draft
     const seen = drawn.get(id); // what the user saw, which can be older than the click
     const change = async () => {
@@ -269,136 +200,79 @@ export function createCommandHub(deps: CommandHubDeps): {
     await refreshed;
     switching.delete(id);
     const failed = deps.shared().error;
-    if (failed && page) {
+    if (failed && shown) {
       status = 'error'; // whatever came of the switch, the list on screen is from before
       error = failed;
       draw();
     }
     if (failure) {
       // Nobody sees the message of a page that is gone
-      if (page !== openedAs) {
+      if (opening !== openedAs) {
         console.warn(`[n8n-manager-folder] Could not switch ${on ? 'on' : 'off'} ${workflow.name}:`, failure.err);
       }
       throw failure.err;
     }
   };
 
-  const open = contained(() => {
-    deps.onOpenChange(true);
-    let focused = document.activeElement;
-    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
-    const host = document.createElement('div');
-    host.setAttribute(HUB_HOST_ATTR, 'true');
-    host.className = 'ignore-key-press-canvas'; // n8n looks for it on the focused element, and sees only this one
-    host.tabIndex = -1;
-    Object.assign(host.style, { position: 'fixed', right: '0', bottom: '0', zIndex: '100', outline: 'none' });
-    const shadow = host.attachShadow({ mode: 'open' });
-    const opened: NonNullable<typeof page> = { host, shadow, focusBefore: focused };
-    page = opened;
-    injectShadowStyles(shadow, hubCss, deps.nonce);
-    shadow.addEventListener('focusin', (e) => {
-      opened.lastFocus = e.target as HTMLElement;
-    });
-    document.body.append(host);
-    entry.setCurrent(true);
-    opened.area = watchPageArea(({ left, top }) => {
-      host.style.left = `${left}px`;
-      host.style.top = `${top}px`;
-    }, close);
-    opened.stopTheme = watchHostTheme((next) => {
+  let opening = 0; // changes when Schedule is shown and when the window closes
+
+  return {
+    /** Schedule comes to the front. The first time in an opening, it reads the triggers after the refresh of the opening. */
+    show() {
+      if (shown) return;
+      shown = true;
+      opening += 1;
+      void load('wait').catch(warnOf);
+    },
+    /** The window closed: the next opening starts as the first. */
+    close() {
+      if (!shown) return;
+      shown = false;
+      opening += 1; // a switch that fails from here on has no page to show its message
+      request += 1;
+      triggers = null;
+      jobs = [];
+      status = 'loading';
+      error = null;
+      draw();
+    },
+    reload,
+    setTheme(next: SchedulesViewProps['theme']) {
       if (next === theme) return;
       theme = next;
       draw();
-    }, close);
-    if (!host.isConnected) {
-      // One of them failed and closed the page before it could be kept
-      opened.area.stop();
-      opened.stopTheme();
-      return;
-    }
-    reload();
-    shadow.querySelector('h1')?.focus({ preventScroll: true });
-  }, close);
-
-  const toggle = () => (page ? close() : open());
-
-  /**
-   * Takes focus back from what the page covers, where Enter and Space would press a button that nobody sees. Shift+Tab goes
-   * on to the sidebar entry and Tab to the heading. When n8n moved it by script, it returns to where it was in the page.
-   * It does so once, so that a focus trap of n8n's has the last word.
-   */
-  const keepFocus = contained((e: FocusEvent) => {
-    if (!page || movingFocus || !isFocusLost(e)) return;
-    const { host, shadow, lastFocus } = page;
-    const from = e.relatedTarget as Node | null;
-    movingFocus = true;
-    try {
-      if (tabKey === 'back' && (from === host || shadow.contains(from)) && entry.focus()) return;
-      const place = !tabKey && lastFocus?.isConnected ? lastFocus : shadow.querySelector('h1');
-      place?.focus({ preventScroll: !tabKey });
-    } finally {
-      movingFocus = false;
-    }
-  }, close);
-
-  const heldInHost = new Set<string>(); // keys that n8n saw go down and not yet come up
-  const holdInHost = (e: KeyboardEvent) => void heldInHost.add(codeOf(e));
-  let tabKey: 'forward' | 'back' | null = null; // while Tab is down
-  let movingFocus = false;
-
-  /**
-   * Keeps keys and the clipboard away from n8n, whose canvas is behind the page. n8n listens on document in both phases, so this
-   * stops them on window, before document. The browser's default action is not affected. Inside the page a copy of the
-   * key is sent to where it was pressed: it is not composed, so it cannot leave the Shadow Root.
-   */
-  const shield = contained((e: Event) => {
-    const path = e.composedPath();
-    const { key: pressed, shiftKey: isBack } = e as KeyboardEvent;
-    if (e.type === 'keydown') tabKey = pressed !== 'Tab' ? null : isBack ? 'back' : 'forward';
-    if (e.type === 'keyup') {
-      tabKey = null;
-      if (heldInHost.delete(codeOf(e))) return; // n8n saw it go down, and waits for this
-    }
-    // These press the sidebar entry. In the editor n8n would open or rename the selected node as well.
-    const isEntryPressed = path.includes(entry.host) && (pressed === 'Enter' || pressed === ' ');
-    if (!isEntryPressed && (!page || isForHost(e))) return;
-    e.stopPropagation();
-    if (e.type === 'keydown' && !(e as KeyboardEvent).repeat) heldInHost.delete(codeOf(e)); // a repeat is still the press that n8n saw
-    if (!page) return;
-    if (e.type !== 'keydown' || !path.includes(page.shadow)) return;
-    const { key, code, location, repeat, isComposing, ctrlKey, shiftKey, altKey, metaKey } = e as KeyboardEvent;
-    const held = { key, code, location, repeat, isComposing, ctrlKey, shiftKey, altKey, metaKey };
-    const isFree = path[0]!.dispatchEvent(new KeyboardEvent('keydown', { ...held, bubbles: true, cancelable: true }));
-    if (!isFree) e.preventDefault();
-  }, close);
-
-  const entry = mountSidebarEntry({
-    nonce: deps.nonce,
-    onClick: toggle,
-    onHostNavigation: close,
-    onCheck: () => page?.area?.update(),
-  });
-  for (const type of KEY_EVENTS) window.addEventListener(type, shield, true);
-  document.addEventListener('keydown', holdInHost, true); // hears only what the shield and our shortcuts let through
-  window.addEventListener('focusin', keepFocus); // after n8n's own listeners, which are on document
-
-  return {
-    toggle,
-    close,
-    isOpen: () => page !== null,
-    sharedChanged: contained((readFrom) => {
-      dropReplaced(readFrom);
-      if (page && refreshing === 0) void load(false).catch(fail);
-    }, close),
-    forget: contained((workflowId) => {
-      if (typeof workflowId === 'string') versions.remove(workflowId);
-    }, close),
-    destroy() {
-      close();
-      entry.destroy();
-      for (const type of KEY_EVENTS) window.removeEventListener(type, shield, true);
-      document.removeEventListener('keydown', holdInHost, true);
-      window.removeEventListener('focusin', keepFocus);
     },
+    sharedChanged(readFrom: number) {
+      dropReplaced(readFrom);
+      if (shown && refreshing === 0) void load('now').catch(warnOf);
+    },
+    /** It was published outside the hub. */
+    forget(workflowId: unknown) {
+      if (typeof workflowId === 'string') versions.remove(workflowId);
+    },
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    },
+    props: (): Omit<SchedulesViewProps, 'now'> => ({
+      jobs,
+      folders: deps.shared().folders,
+      timeZone: shownZone(),
+      unknownZone: zone && !usableZone(zone) ? zone : undefined,
+      theme,
+      status,
+      error,
+      onToggle: switchJob,
+      onOpen: openWorkflow,
+      onRetry: reload,
+    }),
   };
+}
+
+/** The Schedule tab as the window draws it. It stays drawn while another tab is in front, so that it keeps its state. */
+export function ScheduleTabView({ schedule }: { schedule: ScheduleTab }) {
+  const [, redraw] = useState(0);
+  useEffect(() => schedule.subscribe(() => redraw((n) => n + 1)), [schedule]);
+  useEffect(() => schedule.show(), [schedule]);
+  return <SchedulesView {...schedule.props()} />;
 }

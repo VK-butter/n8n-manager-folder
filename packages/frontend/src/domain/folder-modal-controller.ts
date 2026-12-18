@@ -100,6 +100,8 @@ export interface BreadcrumbItem {
   current?: boolean;
 }
 
+export type HubTab = 'workflow' | 'schedule';
+
 export interface FolderModalSnapshot {
   loading: boolean;
   busyAction: string | null;
@@ -120,6 +122,7 @@ export interface FolderModalSnapshot {
   openWorkflowMenuId: string | null;
   mcpEnabled: boolean;
   modalOpen: boolean;
+  hubTab: HubTab; // the picked tab of the Command Hub; not stored
   mascotFallback: boolean;
   prefs: ViewPreferences;
   modal: FolderModalModalState;
@@ -222,6 +225,7 @@ interface RawState {
   openWorkflowMenuId: string | null;
   mcpEnabled: boolean;
   modalOpen: boolean;
+  hubTab: HubTab; // the picked tab of the Command Hub; not stored
   mascotFallback: boolean;
   prefs: ViewPreferences;
   modal: FolderModalModalState;
@@ -439,6 +443,7 @@ export class FolderModalController {
       openWorkflowMenuId: null,
       mcpEnabled: false,
       modalOpen: false,
+      hubTab: 'workflow',
       mascotFallback: false,
       prefs: (() => {
         const loaded = opts.prefsStorage.load();
@@ -586,11 +591,23 @@ export class FolderModalController {
     this.commit({ prefs: this.updatePrefs({ columnWidths }) });
   }
 
-  openHub(): void {
+  /** Opens the Command Hub on a tab, the Workflow tab unless told otherwise. */
+  openHub(hubTab: HubTab = 'workflow'): void {
     if (this.opts.isAuthenticatedPath && !this.opts.isAuthenticatedPath()) return;
     this.opts.onModalOpenChange?.(true);
-    this.commit({ modalOpen: true });
-    void this.refreshData();
+    void this.refreshData(); // first, so that a page drawn by the opening can wait for it
+    this.commit({ modalOpen: true, hubTab });
+  }
+
+  /** Brings a tab of the open Command Hub to the front. An open workflow menu closes. */
+  pickHubTab(hubTab: HubTab): void {
+    if (!this.raw.modalOpen || this.raw.hubTab === hubTab) return;
+    this.commit({ hubTab, openWorkflowMenuId: null });
+  }
+
+  /** Ends when no refresh is running, without starting one. */
+  whenRefreshed(): Promise<void> {
+    return this.loadingPromise ?? Promise.resolve();
   }
 
   closeHub(): void {

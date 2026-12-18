@@ -118,26 +118,28 @@
   box-sizing: border-box;
 }
 
-::selection {
+/* The window's own rules below leave the Schedule page (.ch-root, hub.css) alone, as it had them in its own Shadow Root */
+
+:where(:not(.ch-root, .ch-root *))::selection {
   background: var(--accent-soft);
   color: var(--ink-primary);
 }
 
-:focus-visible {
+:where(:not(.ch-root, .ch-root *)):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-::-webkit-scrollbar {
+:where(:not(.ch-root, .ch-root *))::-webkit-scrollbar {
   width: 5px;
   height: 5px;
 }
 
-::-webkit-scrollbar-track {
+:where(:not(.ch-root, .ch-root *))::-webkit-scrollbar-track {
   background: transparent;
 }
 
-::-webkit-scrollbar-thumb {
+:where(:not(.ch-root, .ch-root *))::-webkit-scrollbar-thumb {
   background: var(--line-strong);
   border-radius: 999px;
 }
@@ -267,9 +269,41 @@
   font-weight: 600;
 }
 
-/* The picked tab and its page are one sheet */
+/* The picked tab and its page are one sheet. The pages differ in background, and the tab takes the one of its page. */
+.fm-hub-modal {
+  --fm-page-bg: var(--surface-modal);
+}
+
+.fm-hub-modal.is-schedule {
+  --fm-page-bg: #17181c; /* --bg of .ch-root in hub.css */
+}
+
+:host([data-theme="light"]) .fm-hub-modal.is-schedule {
+  --fm-page-bg: #ffffff;
+}
+
 .fm-hub-tab[aria-selected="true"]::before {
-  background: var(--surface-modal);
+  background: var(--fm-page-bg);
+}
+
+.fm-hub-sheet {
+  background: var(--fm-page-bg);
+}
+
+.fm-hub-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.fm-hub-page[hidden] {
+  display: none;
+}
+
+.fm-page-failed {
+  padding: 16px;
 }
 
 .fm-hub-tab:focus-visible {
