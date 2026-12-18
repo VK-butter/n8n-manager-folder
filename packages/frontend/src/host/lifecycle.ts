@@ -5,6 +5,7 @@ import { FolderModalController, type FolderModalSnapshot } from '../domain/folde
 import type { WorkflowSummary } from '../domain/workflows.js';
 import { createCommandHub } from '../hub/command-hub.js';
 import { isFromCovered, watchHostTheme, wantsEscape } from '../hub/host-layout.js';
+import { createLayers } from '../ui/layers.js';
 import { PortalRoot } from '../ui/PortalRoot.js';
 import { FolderApiClient } from './folder-api-client.js';
 import { N8nRestClient } from './n8n-client.js';
@@ -72,6 +73,7 @@ export function startPlugin(): HostController {
   let mascotHandle: ActopusLauncherHandle | null = null;
 
   const n8nApi = new N8nRestClient(versionInfo.restEndpointPrefix);
+  const layers = createLayers();
   const controller = new FolderModalController({
     folderService: new FolderApiClient(),
     n8nHost: n8nApi,
@@ -101,7 +103,7 @@ export function startPlugin(): HostController {
     try {
       ensurePortalMounted();
       if (!portalShadow) return;
-      render(h(PortalRoot, { snapshot, controller }), portalShadow);
+      render(h(PortalRoot, { snapshot, controller, layers }), portalShadow);
     } catch (err) {
       fallback.trigger(err instanceof Error ? err.message : 'Render exception');
     }
@@ -159,8 +161,9 @@ export function startPlugin(): HostController {
   const handleKeyDown = (e: KeyboardEvent) => {
     try {
       if (fallback.isTriggered()) return;
-      if (e.key === 'Escape' && controller.handleEscapeKey()) {
+      if (e.key === 'Escape' && layers.closeOne(controller)) {
         e.preventDefault();
+        e.stopPropagation();
         return;
       }
       if (e.key === 'Escape' && commandHub.isOpen() && !wantsEscape(e)) {

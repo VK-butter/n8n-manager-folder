@@ -128,6 +128,11 @@
   outline-offset: 2px;
 }
 
+/* Focus rests on the window itself when the control that had it is gone */
+.fm-hub-modal:focus-visible {
+  outline: none;
+}
+
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;

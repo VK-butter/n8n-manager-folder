@@ -1,3 +1,4 @@
+import { InlineField } from './layers.js';
 import { useState } from 'preact/hooks';
 import {
   FOLDER_DRAG_MIME,
@@ -175,14 +176,13 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
         class={`fm-tree-branch ${branchHasActive ? 'has-active-descendant' : ''}`}
       >
         {renamingId === node.folder.id ? (
-          <div class="fm-inline-form">
+          <InlineField class="fm-inline-form" close={() => setRenamingId(null)}>
             <input
               class="fm-input"
               value={renameValue}
               onInput={(e) => setRenameValue((e.target as HTMLInputElement).value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void submitRename(node.folder.id);
-                if (e.key === 'Escape') setRenamingId(null);
               }}
               autoFocus
             />
@@ -193,7 +193,7 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
             >
               Save
             </button>
-          </div>
+          </InlineField>
         ) : (
           <div
             class={`fm-tree-row ${isActive ? 'is-active' : ''} ${dropClass}`}
@@ -320,7 +320,7 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
 
         {creatingParentId === node.folder.id && (
           <div class="fm-tree-children">
-            <div class="fm-inline-form">
+            <InlineField class="fm-inline-form" close={() => setCreatingParentId(undefined)}>
               <input
                 class="fm-input"
                 placeholder="Subfolder name"
@@ -329,7 +329,6 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
                 onInput={(e) => setNewFolderName((e.target as HTMLInputElement).value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void submitCreate();
-                  if (e.key === 'Escape') setCreatingParentId(undefined);
                 }}
                 autoFocus
               />
@@ -341,7 +340,7 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
               >
                 Add
               </button>
-            </div>
+            </InlineField>
           </div>
         )}
 
@@ -516,7 +515,7 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
 
           <div class="fm-group-items">
             {creatingParentId === null && (
-              <div class="fm-inline-form">
+              <InlineField class="fm-inline-form" close={() => setCreatingParentId(undefined)}>
                 <input
                   class="fm-input"
                   placeholder="Folder name"
@@ -525,7 +524,6 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
                   onInput={(e) => setNewFolderName((e.target as HTMLInputElement).value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void submitCreate();
-                    if (e.key === 'Escape') setCreatingParentId(undefined);
                   }}
                   autoFocus
                 />
@@ -537,7 +535,7 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
                 >
                   Add
                 </button>
-              </div>
+              </InlineField>
             )}
 
             {snapshot.folderTree.map((node) => renderNode(node))}

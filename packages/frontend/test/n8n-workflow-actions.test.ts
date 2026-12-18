@@ -422,15 +422,7 @@ describe('WorkflowActionMenu & streamlined inline actions in Shadow DOM', () => 
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
     expect(rig.shadow.activeElement).toBe(items[items.length - 1]);
 
-    // Escape closes menu without closing hub modal
-    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await Promise.resolve();
-    expect(rig.shadow.querySelector('[data-testid="fm-wf-action-menu"]')).toBeNull();
-    expect(rig.controller.getSnapshot().modalOpen).toBe(true);
-
-    // Scroll on .fm-table-card closes menu
-    menuBtn.click();
-    await Promise.resolve();
+    // Escape is decided by the plugin (folder-window-keys.test.ts). Scroll on .fm-table-card closes menu
     expect(rig.shadow.querySelector('[data-testid="fm-wf-action-menu"]')).not.toBeNull();
     const tableCard = rig.shadow.querySelector('.fm-table-card')!;
     tableCard.dispatchEvent(new Event('scroll'));

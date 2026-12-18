@@ -611,22 +611,6 @@ export class FolderModalController {
     this.commit({ modal: { kind: 'none' }, error: null });
   }
 
-  handleEscapeKey(): boolean {
-    if (this.raw.modal.kind !== 'none') {
-      this.closeModal();
-      return true;
-    }
-    if (this.raw.openWorkflowMenuId !== null) {
-      this.setOpenWorkflowMenuId(null);
-      return true;
-    }
-    if (this.raw.modalOpen) {
-      this.closeHub();
-      return true;
-    }
-    return false;
-  }
-
   openWorkflow(workflowId: string): void {
     this.closeHub();
     this.opts.navigateTo?.(`/workflow/${encodeURIComponent(workflowId)}`);
