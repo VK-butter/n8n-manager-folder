@@ -4,6 +4,7 @@ import tokensCss from '../styles/tokens.css?inline';
 import { CommandHubController, type CommandHubSnapshot, type HubTab } from '../domain/command-hub-controller.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import { createScheduleTab } from '../hub/command-hub.js';
+import { createTriggerRead } from '../hub/trigger-read.js';
 import hubCss from '../hub/hub.css?inline';
 import { coverRules, watchHostTheme } from '../hub/host-layout.js';
 import { createLayers } from '../ui/layers.js';
@@ -167,8 +168,11 @@ export function startPlugin(): HostController {
     }
   };
 
+  const readTriggers = createTriggerRead((workflows) => n8nApi.listTriggers(workflows));
+
   const schedule = createScheduleTab({
     n8nApi,
+    readTriggers,
     shared: () => {
       const snapshot = controller.getSnapshot();
       return { ...snapshot, error: snapshot.loadError };

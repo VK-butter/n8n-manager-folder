@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { startPlugin, type HostController } from '../src/host/lifecycle.js';
+import { N8nRestClient } from '../src/host/n8n-client.js';
 
 // The real plugin on a copy of n8n's layout, with n8n and the Folder Service behind a stubbed fetch.
 
@@ -641,6 +642,25 @@ describe('switching', () => {
     ]);
     expect(checked()).toBe('true');
     expect(alerts()).toEqual([]);
+  });
+
+  it('leaves the triggers that the tabs share as n8n sent them', async () => {
+    flows[0]!.versions.v1!.push({ id: 'h', name: 'Hook', type: 'n8n-nodes-base.webhook', webhookId: 'h1', parameters: {} });
+    const list = vi.spyOn(N8nRestClient.prototype, 'listTriggers');
+    onTestFinished(() => list.mockRestore());
+    await open();
+    await click(toggle());
+    const shared = await list.mock.results.at(-1)!.value;
+    const sent = structuredClone(shared);
+    const { closed, release } = gate();
+    before = (call) => (call === 'GET /rest/workflows' ? closed : undefined); // so that Schedule shows its own copy
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"v1"');
+    expect(shared).toEqual(sent);
+    release();
+    await settle();
+    const read = await list.mock.results.at(-1)!.value;
+    expect(read[0].nodes.map((n: { id: string }) => n.id)).toEqual(['n9', 'h']); // Schedule remembers only n9
   });
 
   it('remembers the version over a page reload', async () => {

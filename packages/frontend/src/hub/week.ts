@@ -34,7 +34,7 @@ const MINUTE = 60_000;
 
 export function buildJobs(
   workflows: WorkflowSummary[],
-  triggers: WorkflowTriggers[],
+  triggers: Pick<WorkflowTriggers, 'workflowId' | 'nodes'>[],
   assignments: WorkflowAssignment[],
   instanceZone: string,
 ): ScheduleJob[] {
