@@ -26,4 +26,4 @@ The folder window and the schedule page were two surfaces with two ways in, two 
 
 - With the Mascot hidden, the ways in are the tab that peeks from the edge of the screen and the two shortcuts.
 - A renamed sidebar in a new n8n no longer affects us. Dialogs and menus of n8n's above the window still do.
-- People who use `Alt+F` or `Alt+H` have to relearn them.
+- People who use `Alt+F` or `Alt+H` have to relearn them. `Alt+F` comes back as the key of Form & Webhook ([spec](../specs/form-webhook-tab.md)).

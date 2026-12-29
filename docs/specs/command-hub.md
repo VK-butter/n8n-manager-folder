@@ -11,7 +11,7 @@ When the page opens, show at once what runs when, which hours are crowded and wh
 Three slices, each usable on its own. A tab appears only when its slice is built.
 
 1. **Schedules**: the page itself and the week grid. Runs in the browser only. Plan: [2026-12-17-command-hub-schedules.md](../superpowers/plans/2026-12-17-command-hub-schedules.md)
-2. **Forms and webhooks**: reuses the trigger data from slice 1.
+2. **Forms and webhooks**: reuses the trigger data from slice 1. Spec: [Form & Webhook tab](./form-webhook-tab.md)
 3. **Dashboards**: needs new storage in the Folder Service.
 
 ## Opening the page
