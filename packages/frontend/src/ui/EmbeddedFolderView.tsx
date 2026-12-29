@@ -269,7 +269,12 @@ export function EmbeddedFolderView({
           data-testid="fm-error-banner"
           style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}
         >
-          <span>{snapshot.error}</span>
+          <span style={{ flex: 1 }}>{snapshot.error}</span>
+          {snapshot.error === snapshot.loadError && (
+            <button type="button" class="fm-btn fm-btn-sm" onClick={() => void controller.refreshData()}>
+              Try again
+            </button>
+          )}
           <button
             type="button"
             class="fm-icon-btn"

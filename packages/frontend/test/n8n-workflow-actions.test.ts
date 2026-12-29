@@ -50,7 +50,7 @@ describe('N8nRestClient workflow actions & MCP settings', () => {
     expect(list.map((w) => w.availableInMCP)).toEqual([true, false, undefined]);
   });
 
-  it('detects MCP enabled state from /rest/settings and caches only on success', async () => {
+  it('reads the MCP setting where n8n 2.0.0 to 3.5.6 keep it, and caches only on success', async () => {
     const fetchMock = vi
       .fn()
       .mockRejectedValueOnce(new Error('Network offline'))
@@ -62,7 +62,7 @@ describe('N8nRestClient workflow actions & MCP settings', () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => ({ data: { moduleSettings: { mcp: { enabled: true } } } }),
+        json: async () => ({ data: { mcp: { mcpAccessEnabled: true } } }),
       } as Response);
 
     vi.stubGlobal('fetch', fetchMock);
@@ -76,29 +76,35 @@ describe('N8nRestClient workflow actions & MCP settings', () => {
     expect(await client.getMcpEnabled()).toBe(true);
     // Subsequent call uses cache without calling fetch
     expect(await client.getMcpEnabled()).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(Array(3).fill('/rest/module-settings'));
   });
 
-  it('caches false from a successful /rest/settings response and supports fallback mcp shapes', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ data: { moduleSettings: { mcp: { enabled: false } } } }),
-    } as Response);
-    vi.stubGlobal('fetch', fetchMock);
+  it('caches that MCP is off, also when n8n has no MCP module', async () => {
+    for (const data of [{ mcp: { mcpAccessEnabled: false } }, {}]) {
+      const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ data }) }) as Response);
+      vi.stubGlobal('fetch', fetchMock);
+      const client = new N8nRestClient();
+      expect(await client.getMcpEnabled()).toBe(false);
+      expect(await client.getMcpEnabled()).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
 
-    const client = new N8nRestClient();
-    expect(await client.getMcpEnabled()).toBe(false);
-    expect(await client.getMcpEnabled()).toBe(false);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-
-    const fetchFallback = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ data: { mcp: { enabled: true } } }),
-    } as Response);
-    vi.stubGlobal('fetch', fetchFallback);
-    expect(await new N8nRestClient().getMcpEnabled()).toBe(true);
+  it.each([true, false])('reports a refused switch (on: %s) and does not hide it behind a request that n8n ignores', async (on) => {
+    // As n8n 2.0.0, 2.44.7 and 3.5.6 answer: PATCH { active } is a 200 that changes nothing
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push(`${init?.method} ${url}`);
+        return (init?.method === 'PATCH'
+          ? { ok: true, status: 200, json: async () => ({ data: { id: 'w1', active: !on } }) }
+          : { ok: false, status: 404, json: async () => ({ message: 'Version not found' }) }) as Response;
+      }),
+    );
+    const wf = { id: 'w1', name: 'w1', active: !on, isArchived: false, versionId: 'v1', updatedAt: '', tags: [] };
+    await expect(new N8nRestClient().togglePublish(wf, on)).rejects.toThrow('Version not found');
+    expect(calls).toEqual([`POST /rest/workflows/w1/${on ? 'activate' : 'deactivate'}`]);
   });
 
   it('setWorkflowMcpAccess preserves existing settings and includes expectedChecksum when provided', async () => {

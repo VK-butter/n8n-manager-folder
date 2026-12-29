@@ -147,7 +147,7 @@ This spec covers the window with the **Workflow** and **Schedule** tabs. Form & 
 ## Testing Decisions
 
 - **One seam.** The tests start the real plugin on a copy of n8n's page, with n8n and the Folder Service behind a stubbed `fetch`, and then click, type and look at the screen. The tests of today's Command Hub work this way and are the model. A good test says what a user sees or what is sent to n8n, and never names an internal function.
-- The existing tests about switching, remembered versions, loading and time zones are the safety net. They move to the new way of opening and otherwise stay as they are. A changed expectation among them needs a reason. One is known: in the first opening after a page load n8n's settings are read once more, because the window also needs the MCP setting for Workflow.
+- The existing tests about switching, remembered versions, loading and time zones are the safety net. They move to the new way of opening and otherwise stay as they are. A changed expectation among them needs a reason. One is known: in the first opening after a page load n8n's module settings are read too, because the window also needs the MCP setting for Workflow.
 - The tests about the sidebar entry, about the place of the page beside the sidebar, and about changing places with the folder window go away. Those about keys and focus stay and run on both tabs, with the new rules: focus starts on the picked tab, `Tab` goes round inside the window, and the sidebar counts as covered. The test of a page that throws now expects a message on that page and a window that stays open.
 - New tests at this seam:
   - the Mascot, both shortcuts and switching between tabs, also on a Thai layout and while typing
