@@ -5,7 +5,7 @@ import type {
   WorkflowDependenciesMap,
 } from '../domain/relation-graph.js';
 import type { N8nTag, WorkflowSummary } from '../domain/workflows.js';
-import { getN8nBrowserId, requestJson } from './http.js';
+import { getN8nBrowserId, isTimeout, requestJson } from './http.js';
 
 export type { N8nTag };
 export { getN8nBrowserId };
@@ -54,6 +54,7 @@ export interface TriggerNode {
 }
 export interface WorkflowTriggers {
   workflowId: string;
+  versionId?: string | null; // the version that the nodes are from
   nodes: TriggerNode[] | null; // null: could not be loaded
 }
 
@@ -64,6 +65,8 @@ export interface PublishedState {
   checksum?: string; // an older n8n may not send one
   nodes: TriggerNode[] | null;
 }
+
+const TYPES_LIMIT = 180_000; // about 17 MB of JSON, and nothing waits for it
 
 const TRIGGER_TYPES = new Set(['n8n-nodes-base.webhook', 'n8n-nodes-base.cron', 'n8n-nodes-base.interval']);
 function triggersOf(nodes: unknown[]): TriggerNode[] {
@@ -298,13 +301,16 @@ export class N8nRestClient implements N8nHostPort {
 
   /**
    * Every row of GET /workflows, each id once. A save between two pages can move a row to a page that was already read.
-   * When one is missing, the list is read a second time.
+   * So can a deletion. When one is missing, the list is read a second time. If that is complete it counts alone, so that
+   * a deleted workflow is gone; otherwise both together hide the fewest.
    */
   private async listPages(select?: string[]): Promise<RawWorkflow[]> {
-    const all = new Map<string, RawWorkflow>();
-    const count = await this.readPages(all, select);
-    if (all.size < count) await this.readPages(all, select);
-    return [...all.values()];
+    const first = new Map<string, RawWorkflow>();
+    const count = await this.readPages(first, select);
+    if (first.size >= count) return [...first.values()];
+    const second = new Map<string, RawWorkflow>();
+    const countNow = await this.readPages(second, select);
+    return [...(second.size >= countNow ? second : new Map([...first, ...second])).values()];
   }
 
   /**
@@ -377,10 +383,15 @@ export class N8nRestClient implements N8nHostPort {
     const stale: { slot: WorkflowTriggers; key: string }[] = [];
     const result = targets.map((w) => {
       const row = rowOf.get(w.id);
-      const slot: WorkflowTriggers = { workflowId: w.id, nodes: Array.isArray(row?.nodes) ? triggersOf(row.nodes) : null };
+      const slot: WorkflowTriggers = {
+        workflowId: w.id,
+        versionId: row?.versionId ?? w.versionId,
+        nodes: Array.isArray(row?.nodes) ? triggersOf(row.nodes) : null,
+      };
       // The nodes are from this row, so its versions say whether they run. The earlier list can be from before an edit.
       const { versionId, activeVersionId } = row?.activeVersionId === undefined ? w : row;
       if (!activeVersionId || activeVersionId === versionId) return slot;
+      slot.versionId = activeVersionId;
       const key = `${w.id} ${activeVersionId}`;
       const known = this.published.get(key);
       if (known) used.set(key, (slot.nodes = known));
@@ -394,8 +405,10 @@ export class N8nRestClient implements N8nHostPort {
         try {
           const now = await this.getPublished(slot.workflowId);
           slot.nodes = now.nodes;
+          slot.versionId = now.activeVersionId;
           if (now.nodes && key === `${slot.workflowId} ${now.activeVersionId}`) used.set(key, now.nodes);
-        } catch {
+        } catch (err) {
+          if (isTimeout(err)) throw err; // n8n hangs: waiting as long for each of the others helps nobody
           slot.nodes = null;
         }
       }
@@ -437,14 +450,9 @@ export class N8nRestClient implements N8nHostPort {
   async getMcpEnabled(): Promise<boolean> {
     if (this.mcpEnabledCache !== null) return this.mcpEnabledCache;
     try {
-      const s = await this.request<{
-        moduleSettings?: { mcp?: { enabled?: unknown } };
-        mcp?: { enabled?: unknown };
-        mcpEnabled?: unknown;
-      }>('/settings');
-      const enabled = Boolean(s?.moduleSettings?.mcp?.enabled ?? s?.mcp?.enabled ?? s?.mcpEnabled);
-      this.mcpEnabledCache = enabled;
-      return enabled;
+      // Not in /settings. The same in n8n 2.0.0, 2.44.7 and 3.5.6
+      const s = await this.request<{ mcp?: { mcpAccessEnabled?: unknown } }>('/module-settings');
+      return (this.mcpEnabledCache = Boolean(s?.mcp?.mcpAccessEnabled));
     } catch {
       return false;
     }
@@ -512,49 +520,15 @@ export class N8nRestClient implements N8nHostPort {
     });
   }
 
+  /** Both requests exist since n8n 2.0.0, so a 404 is a refusal. PATCH { active } answers 200 there and changes nothing. */
   async togglePublish(workflow: WorkflowSummary, nextActive: boolean): Promise<void> {
-    const id = encodeURIComponent(workflow.id);
-    if (nextActive) {
-      try {
-        await this.request(`/workflows/${id}/activate`, {
-          method: 'POST',
-          body: JSON.stringify({
-            ...(workflow.versionId ? { versionId: workflow.versionId } : {}),
-            ...(workflow.checksum ? { expectedChecksum: workflow.checksum } : {}),
-          }),
-        });
-      } catch (err) {
-        const status = (err as { status?: number }).status;
-        if (status === 404) {
-          await this.request(`/workflows/${id}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ active: true }),
-          });
-          return;
-        }
-        throw err;
-      }
-      return;
-    }
-
-    try {
-      await this.request(`/workflows/${id}/deactivate`, {
-        method: 'POST',
-        body: JSON.stringify({
-          ...(workflow.checksum ? { expectedChecksum: workflow.checksum } : {}),
-        }),
-      });
-    } catch (err) {
-      const status = (err as { status?: number }).status;
-      if (status === 404) {
-        await this.request(`/workflows/${id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ active: false }),
-        });
-        return;
-      }
-      throw err;
-    }
+    await this.request(`/workflows/${encodeURIComponent(workflow.id)}/${nextActive ? 'activate' : 'deactivate'}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(nextActive && workflow.versionId ? { versionId: workflow.versionId } : {}),
+        ...(workflow.checksum ? { expectedChecksum: workflow.checksum } : {}),
+      }),
+    });
   }
 
   async duplicateWorkflow(workflowId: string): Promise<WorkflowSummary> {
@@ -665,6 +639,7 @@ export class N8nRestClient implements N8nHostPort {
         '/types/credentials.json',
         {},
         'Failed to load credential types',
+        TYPES_LIMIT,
       );
       const map = indexTypeDefs<RawCredentialTypeDef>(raw);
       if (map.size > 0 || Array.isArray(raw) || (raw && typeof raw === 'object')) {
@@ -683,6 +658,7 @@ export class N8nRestClient implements N8nHostPort {
         '/types/nodes.json',
         {},
         'Failed to load node types',
+        TYPES_LIMIT,
       );
       const map = indexTypeDefs<RawNodeTypeDef>(raw);
       if (map.size > 0 || Array.isArray(raw) || (raw && typeof raw === 'object')) {

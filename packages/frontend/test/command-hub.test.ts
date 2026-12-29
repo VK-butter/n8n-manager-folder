@@ -7,7 +7,7 @@ import { startPlugin, type HostController } from '../src/host/lifecycle.js';
 const PAGE = '[data-n8n-folder-portal-host]'; // the Command Hub window
 const GONE = "The version that was running is no longer in n8n's history. Open the workflow to publish it.";
 const CHANGED = 'It was changed in n8n a moment ago. Check it and switch it on again.';
-const READING = 'Its schedule is still being read. Try again in a moment.';
+const UNREAD = 'The schedules could not be read, so its hour may be old. Choose Try again first.';
 const CONFLICT = 'Workflow was changed by someone else';
 const HOST = `
   <div id="n8n-app"><main id="content"><div class="app-grid">
@@ -69,6 +69,7 @@ async function server(input: RequestInfo | URL, init?: RequestInit): Promise<Res
       return json({ user: { id: 'u' }, folders: [], assignments: [], pins: [], smartGroups: [] });
     }
     if (path === '/rest/tags') return json({ data: [] });
+    if (path === '/rest/module-settings') return json({ data: { mcp: { mcpAccessEnabled: true } } });
     if (path === '/rest/settings') return json({ data: { timezone: zone } });
     if (path === '/rest/workflows') {
       const data = flows.map(({ versions, ...f }) =>
@@ -394,8 +395,9 @@ describe('loading', () => {
       await open();
       expect(calls.filter((c) => c.endsWith('/bootstrap'))).toHaveLength(i);
       expect(reads()).toBe(i);
-      // the time zone at every opening, and once more at the first for the MCP setting of Workflow
-      expect(calls.filter((c) => c.endsWith('/settings'))).toHaveLength(i + 1);
+      // the time zone at every opening, and at the first also the MCP setting of Workflow, which n8n keeps elsewhere
+      expect(calls.filter((c) => c.endsWith('/settings'))).toHaveLength(i);
+      expect(calls.filter((c) => c.endsWith('/module-settings'))).toHaveLength(1);
       altS();
     }
   });
@@ -513,6 +515,92 @@ describe('a refresh that is asked for during another', () => {
     await settle();
     expect(lists).toBe(2);
     expect(hubWindow()!.textContent).toContain('Renamed');
+  });
+});
+
+describe('a server that never answers', () => {
+  let late: Array<() => void>;
+  /** The time limit of every request that still waits runs out. */
+  const giveUp = async () => {
+    late.splice(0).forEach((fn) => fn());
+    await settle();
+  };
+  const never = new Promise<void>(() => {});
+  const LATE = 'no answer within 30 seconds';
+
+  beforeEach(() => {
+    late = [];
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) =>
+      ms === 30_000 ? late.push(fn) : real(fn, ms, ...rest)) as typeof setTimeout);
+  });
+
+  it.each(['GET /rest/workflows', 'GET /_folder-manager/api/v1/bootstrap', 'GET /rest/workflows nodes', 'GET /rest/settings'])(
+    'shows on Schedule that %s hangs, and Try again loads',
+    async (hanging) => {
+      before = (call) => (call === hanging ? never : undefined);
+      await open();
+      expect(alerts()).toEqual([]);
+      await giveUp();
+      expect(alerts()[0]).toContain(LATE);
+      before = () => {};
+      await click(tryAgain());
+      expect(alerts()).toEqual([]);
+      expect(row()).toBeDefined();
+    },
+  );
+
+  it('shows on Workflow that the list hangs, and Try again loads', async () => {
+    before = (call) => (call === 'GET /rest/workflows' ? never : undefined);
+    altA();
+    await settle();
+    await giveUp();
+    const banner = () => shadow().querySelector('#fm-page-workflow [data-testid="fm-error-banner"]');
+    expect(banner()!.textContent).toContain(LATE);
+    before = () => {};
+    await click([...banner()!.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!);
+    expect(banner()).toBeNull();
+    expect(hubWindow()!.textContent).toContain('Report');
+  });
+
+  it('gives up on the published versions together, not one after another', async () => {
+    flows = Array.from({ length: 12 }, (_, i) => edited(`w${i}`, `Report ${i}`));
+    before = (call) => (/workflows\/w\d+$/.test(call) ? never : undefined);
+    await open();
+    await giveUp();
+    expect(alerts()[0]).toContain(LATE);
+    expect(calls.filter((c) => /workflows\/w\d+$/.test(c))).toHaveLength(5);
+  });
+
+  it.each([true, false])('lets the list decide after a switch without an answer (n8n did it: %s)', async (done) => {
+    await open();
+    before = (call) => {
+      if (!call.includes('deactivate')) return undefined;
+      if (done) flows[0]!.activeVersionId = null;
+      return never;
+    };
+    await click(toggle());
+    expect(toggle().getAttribute('aria-disabled')).toBe('true');
+    await giveUp();
+    expect(alerts()[0]).toContain(LATE);
+    expect(alerts()[0]).toContain('may have been made');
+    expect(checked()).toBe(String(!done));
+    before = () => {};
+    if (!done) await click(toggle());
+    expect(isOff()).toBe(true); // at 09:00, so the version is remembered
+    await click(toggle());
+    expect(posts().at(-1)).toContain('"versionId":"v1"');
+  });
+
+  it('refuses a switch when n8n hangs before it', async () => {
+    flows[0]!.versionId = 'v1'; // so that only a switch reads it
+    await open();
+    before = (call) => (call === 'GET /rest/workflows/a' ? never : undefined);
+    await click(toggle());
+    await giveUp();
+    expect(alerts()[0]).toContain(LATE);
+    expect(posts()).toEqual([]);
+    expect(checked()).toBe('true');
   });
 });
 
@@ -994,9 +1082,11 @@ describe('switching', () => {
     saved();
     await settle();
     expect(isOff()).toBe(true); // still at 09:00, where v1 ran
+    const readsBefore = reads();
     await click(toggle());
     expect(posts()).toEqual([]);
-    expect(alerts().join()).toContain(READING);
+    expect(alerts().join()).toContain(how === 'fails' ? UNREAD : CHANGED);
+    expect(reads()).toBe(readsBefore); // a refused click starts no other read
     before = () => {};
     release();
     if (how === 'fails') await click(tryAgain());
@@ -1016,7 +1106,7 @@ describe('switching', () => {
       expect(checked()).toBe(state);
     }
     expect(posts()[1]).toContain('"versionId":"v1"');
-    expect(alerts().join()).not.toContain(READING);
+    expect(alerts().join()).not.toContain(UNREAD);
   });
 
   it('forgets a replaced version that was stored before the clock was set back', async () => {
@@ -1215,6 +1305,76 @@ describe('switching', () => {
     await settle();
     expect(flows.map((f) => f.activeVersionId)).toEqual(['v1', 'v1']);
     expect([checked('One'), checked('Two')]).toEqual(['true', 'true']);
+  });
+
+  const drafts = (count: number) =>
+    Array.from({ length: count }, (_, i): Flow => ({ id: `w${i}`, name: `Report ${i}`, versionId: 'v1', activeVersionId: null, versions: { v1: at(9) } }));
+
+  it('switches on five in a row with one click each, while the schedules are read again', async () => {
+    flows = drafts(5);
+    await open();
+    const { closed, release } = gate();
+    before = (call) => (call.endsWith(' nodes') ? closed : undefined);
+    for (const { name } of flows) await click(toggle(name));
+    expect(flows.map((f) => f.activeVersionId)).toEqual(Array(5).fill('v1'));
+    expect(posts()).toHaveLength(5);
+    release();
+    await settle();
+    expect(alerts()).toEqual([]);
+    expect(flows.map((f) => checked(f.name))).toEqual(Array(5).fill('true'));
+  });
+
+  it('shows each of five as being saved until its own switch is done', async () => {
+    flows = drafts(5);
+    await open();
+    const gates = flows.map(() => gate());
+    before = (call) => gates[Number(/w(\d)\/activate/.exec(call)?.[1] ?? NaN)]?.closed;
+    const busy = () => flows.map((f) => toggle(f.name).getAttribute('aria-disabled') === 'true');
+    for (const { name } of flows) toggle(name).click();
+    await settle();
+    expect(busy()).toEqual(Array(5).fill(true));
+    gates[2]!.release();
+    await settle();
+    expect(busy()).toEqual([true, true, false, true, true]);
+    gates.forEach((g) => g.release());
+    await settle();
+    expect(busy()).toEqual(Array(5).fill(false));
+    expect(alerts()).toEqual([]);
+  });
+
+  it('publishes no draft whose hour was not on screen, after two quick saves elsewhere with a click between', async () => {
+    flows = drafts(1);
+    await open();
+    const { closed, release } = gate();
+    before = (call) => (call.endsWith(' nodes') ? closed : undefined);
+    const save = async (version: string, hour: number) => {
+      flows[0]!.versions[version] = at(hour);
+      flows[0]!.versionId = version;
+      saved();
+      await settle();
+    };
+    await save('v2', 10); // the list knows it, the hour on screen is still 09:00
+    await click(toggle('Report 0'));
+    await save('v3', 11);
+    expect(alerts()[0]).toContain(CHANGED);
+    release();
+    await settle();
+    expect(posts()).toEqual([]);
+    await click(root().querySelector<HTMLElement>('[data-cell="3-11"]')!);
+    await click(toggle('Report 0'));
+    expect(posts()).toEqual(['POST /rest/workflows/w0/activate {"versionId":"v3","expectedChecksum":"v3:null"}']);
+  });
+
+  it('publishes the draft on screen when the list is older than the schedules', async () => {
+    flows = drafts(1);
+    before = (call) => {
+      if (call !== 'GET /rest/workflows') return;
+      flows[0]!.versions.v2 = at(9); // saved between the list and the schedules
+      flows[0]!.versionId = 'v2';
+    };
+    await open();
+    await click(toggle('Report 0'));
+    expect(posts()).toEqual(['POST /rest/workflows/w0/activate {"versionId":"v2","expectedChecksum":"v2:null"}']);
   });
 
   it('shows a saved switch when the triggers cannot be read again', async () => {

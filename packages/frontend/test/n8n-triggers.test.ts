@@ -106,7 +106,7 @@ describe('N8nRestClient.listTriggers', () => {
       summary('a', { active: true, versionId: 'v2', activeVersionId: 'v1' }),
       summary('b'),
     ]);
-    expect(result[0]).toEqual({ workflowId: 'a', nodes: null });
+    expect(result[0]).toEqual({ workflowId: 'a', versionId: 'v1', nodes: null });
     expect(hourOf(result[1])).toBe(7);
   });
 
@@ -279,6 +279,46 @@ describe('a workflow list that changes between two pages', () => {
     const skips = shifting(0);
     expect(await new N8nRestClient().listWorkflows()).toHaveLength(150);
     expect(skips).toEqual([0, 100]);
+  });
+});
+
+describe('a workflow that is deleted between two pages', () => {
+  /** After each of the first `times` first pages, somebody deletes the oldest id that is left. */
+  const deleting = (times: number) => {
+    let rows = Array.from({ length: 150 }, (_, i) => ({ id: `w${i}`, name: `w${i}`, nodes: [] }));
+    const skips: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const skip = Number(new URL(url, 'http://x').searchParams.get('skip'));
+        skips.push(skip);
+        const body = { count: rows.length, data: rows.slice(skip, skip + 100) };
+        if (skip === 0 && times-- > 0) rows = rows.slice(1);
+        return { ok: true, status: 200, json: async () => body } as Response;
+      }),
+    );
+    return { skips, left: () => rows.map((r) => r.id).sort() };
+  };
+
+  it('hides no other one, and is gone itself', async () => {
+    const { skips, left } = deleting(1);
+    const list = await new N8nRestClient().listWorkflows();
+    expect(list.map((w) => w.id).sort()).toEqual(left());
+    expect(skips).toEqual([0, 100, 0, 100]);
+  });
+
+  it('hides no other one from the schedules', async () => {
+    const all = Array.from({ length: 150 }, (_, i) => summary(`w${i}`));
+    const { left } = deleting(1);
+    const read = await new N8nRestClient().listTriggers(all);
+    expect(read.filter((t) => t.nodes).map((t) => t.workflowId).sort()).toEqual(left());
+  });
+
+  it('ends when the list keeps changing, and still hides no one that is left', async () => {
+    const { skips, left } = deleting(Infinity);
+    const ids = (await new N8nRestClient().listWorkflows()).map((w) => w.id);
+    expect(ids).toEqual(expect.arrayContaining(left()));
+    expect(skips).toEqual([0, 100, 0, 100]);
   });
 });
 

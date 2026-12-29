@@ -4,14 +4,14 @@ import type { CommandHubSnapshot } from '../domain/command-hub-controller.js';
 import { buildFolderPathLabel } from '../domain/folder-paths.js';
 import { findScopeSmartGroup, folderScopeFilter, resolveFolderScope } from '../domain/folder-scope.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
-import type { N8nRestClient, TriggerNode } from '../host/n8n-client.js';
+import type { N8nRestClient, TriggerNode, WorkflowTriggers } from '../host/n8n-client.js';
 import { readScheduleRules } from './schedule-rules.js';
 import { SchedulesView, type ScheduleScope, type SchedulesViewProps } from './SchedulesView.js';
 import { buildJobs, usableZone, type ScheduleJob } from './week.js';
 
 export interface ScheduleTabDeps {
   n8nApi: Pick<N8nRestClient, 'listTriggers' | 'getInstanceTimezone' | 'getPublished'>;
-  shared(): Pick<CommandHubSnapshot, 'workflows' | 'folders' | 'assignments' | 'smartGroups' | 'activeView' | 'error'>;
+  shared(): Pick<CommandHubSnapshot, 'workflows' | 'folders' | 'assignments' | 'smartGroups' | 'activeView' | 'loading' | 'error'>;
   clearScope(): void; // back at all workflows, in the Folder Panel too
   refreshShared(): Promise<void>; // ends after a refresh that started with or after this call; never rejects
   whenRefreshed(): Promise<void>; // ends when no refresh is running, and starts none
@@ -79,7 +79,7 @@ export function createScheduleTab(deps: ScheduleTabDeps) {
   let error: string | null = null;
   let theme: SchedulesViewProps['theme'] = 'dark';
   let zone: string | null = null; // of n8n, as last read; this browser may not know it
-  let triggers: Map<string, Nodes> | null = null; // as last read in this opening
+  let triggers: Map<string, WorkflowTriggers> | null = null; // as last read in this opening
   let jobs: SchedulesViewProps['jobs'] = [];
   let drawn = new Map<string, Version>(); // the remembered versions that the jobs were built with
   let request = 0; // the newest load; older answers are dropped
@@ -115,7 +115,7 @@ export function createScheduleTab(deps: ScheduleTabDeps) {
       const version = drawn.get(w.id);
       // For one that runs again this holds until the triggers are read again
       const isShown = version && (!w.active || (version.nodes && version.versionId === w.activeVersionId));
-      return { workflowId: w.id, nodes: isShown ? version.nodes : triggers!.get(w.id)! };
+      return { workflowId: w.id, nodes: isShown ? version.nodes : triggers!.get(w.id)!.nodes };
     });
     jobs = buildJobs(known, nodes, assignments, shownZone());
   };
@@ -147,7 +147,7 @@ export function createScheduleTab(deps: ScheduleTabDeps) {
           : zone,
       ]);
       if (isOld()) return;
-      triggers = new Map(read.map((t) => [t.workflowId, t.nodes]));
+      triggers = new Map(read.map((t) => [t.workflowId, t]));
       zone = readZone;
       build();
       status = 'ready';
@@ -173,32 +173,39 @@ export function createScheduleTab(deps: ScheduleTabDeps) {
     const on = !job.active; // the opposite of what the user saw
     if (switching.has(id)) throw new Error('It is still being switched. Try again in a moment.');
     const openedAs = opening;
-    const isCurrent = status === 'ready'; // otherwise the hour on screen can be from another version than the draft
-    const seen = drawn.get(id); // what the user saw, which can be older than the click
+    // What the user saw, which can be older than the click
+    const seen = drawn.get(id);
+    const seenVersionId = triggers?.get(id)?.versionId; // whose hour it was when nothing is remembered
+    if (on && !seen && status === 'error') {
+      throw new Error(`The schedules could not be read, so its hour may be old. Choose Try again first. (${error})`);
+    }
+    let sent = false;
     const change = async () => {
       const now = await deps.n8nApi.getPublished(id); // the list can be old
       if (now.active === on) return; // a colleague did it, and may have published something newer
       const version = versions.read().get(id);
       // Another tab, the published hook or cleared storage can change what is remembered
-      if (on && (version?.versionId !== seen?.versionId || (!version && now.versionId !== workflow.versionId))) {
+      if (on && (version?.versionId !== seen?.versionId || (!version && now.versionId !== seenVersionId))) {
         throw new Error('It was changed in n8n a moment ago. Check it and switch it on again.');
       }
-      if (on && !version && !isCurrent) throw new Error('Its schedule is still being read. Try again in a moment.');
       if (!on && now.activeVersionId) {
         // Before the request, so that a page reload during it loses nothing
         const nodes = now.nodes && now.nodes.filter((n) => readScheduleRules([n]).length > 0); // the page shows no others
         versions.set(id, { versionId: now.activeVersionId, nodes, at: Date.now() });
       }
-      await deps.switchWorkflow({ ...workflow, checksum: now.checksum }, on, on ? version?.versionId : undefined);
+      sent = true;
+      await deps.switchWorkflow({ ...workflow, versionId: now.versionId, checksum: now.checksum }, on, on ? version?.versionId : undefined);
       if (!on || !version) return;
-      if (version.nodes) triggers?.set(id, version.nodes); // until the triggers are read again
+      if (version.nodes) triggers?.set(id, { workflowId: id, ...version }); // until the triggers are read again
       // Another tab may have switched it off again before this answer came
       if (versions.read().get(id)?.at === version.at) versions.remove(id);
     };
     switching.set(id, !on);
     const failure = await change().then(() => null, (err: unknown) => ({ err }));
     // An error does not say whether n8n switched it. The list does, if it is read from here on.
-    const refreshed = deps.refreshShared();
+    // When nothing was sent, a read that is running will do.
+    const isReading = status === 'loading' || deps.shared().loading;
+    const refreshed = failure && !sent && isReading ? deps.whenRefreshed() : deps.refreshShared();
     switching.set(id, false);
     await refreshed;
     switching.delete(id);
