@@ -40,6 +40,10 @@ _Avoid_: sidebar (that is n8n's), folder tree, left menu
 The one choice in the Folder Panel (all workflows, Unassigned, a Managed Folder with its subfolders, or a Smart Group) that limits what every Hub Tab shows.
 _Avoid_: folder filter, active view, selected folder
 
+**Entry Point**:
+A trigger through which something outside n8n can start a workflow over the web: a form, a webhook, a chat, an MCP server or the trigger of an app such as Telegram.
+_Avoid_: endpoint, URL, webhook (that is only one kind)
+
 **Pinned Item**:
 A per-user bookmark of a workflow or Managed Folder persisted in the Folder Service to stay fixed at the top of that user's Folder Panel.
 _Avoid_: favorite, star, shortcut

@@ -13,7 +13,7 @@ The page answers one question: what runs when, which hours are crowded, which ar
 - **Schedules** (default tab): a 7 day by 24 hour grid with the number of workflows in each hour. Free hours hold faint ASCII that reacts to the mouse. Picking an hour opens its workflows under the grid, placed by minute.
 - **Around the clock** workflows (every few minutes, hourly) stay out of the grid counts, because they fill every cell. They are listed below it and counted in the heading of the picked hour.
 - **Switched off** workflows are not counted, but still show in the picked hour.
-- **Forms and webhooks**: one row per URL. One Production / Test switch changes what is shown and copied.
+- **Forms and webhooks**: one row per URL. (Replaced on 2026-12-29: the tab shows production addresses only, without a Production / Test switch.)
 - **Dashboards**: bright flat poster cards with artwork. This is the only playful part.
 - **Colour** everywhere else: neutral greys, one coral accent, and a small dot per folder.
 

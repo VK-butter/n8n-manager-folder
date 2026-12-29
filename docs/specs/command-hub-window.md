@@ -115,7 +115,7 @@ This spec covers the window with the **Workflow** and **Schedule** tabs. Form & 
 
 ### Keys and focus
 
-- `Alt+A` and `Alt+S` replace `Alt+F` and `Alt+H`, which do nothing from now on. They go by the position of the key, not its letter, and ignore a key that is held down. Combined with Ctrl, Meta or Shift they are not ours.
+- `Alt+A` and `Alt+S` replace `Alt+F` and `Alt+H`, which do nothing from now on. (Since 2026-12-29 `Alt+F` is set aside for the [Form & Webhook tab](./form-webhook-tab.md).) They go by the position of the key, not its letter, and ignore a key that is held down. Combined with Ctrl, Meta or Shift they are not ours.
 - n8n 3.5.6 uses neither shortcut on its canvas. Check this again at an n8n upgrade.
 - The rules of [ADR-0006](../adr/0006-command-hub-page-and-sidebar-entry.md) for keys, clipboard and focus hold for the whole window and both tabs. Two of them change because the window covers the sidebar: the sidebar no longer keeps keys or focus, and `Tab` and `Shift+Tab` go round inside the window.
 - While a dialog of n8n's is open, the shortcuts do not open the window. The Mascot is out of sight then too. A window that was open before stays below the dialog and leaves its focus alone.
