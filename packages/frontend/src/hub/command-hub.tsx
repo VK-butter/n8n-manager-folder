@@ -5,12 +5,14 @@ import { buildFolderPathLabel } from '../domain/folder-paths.js';
 import { findScopeSmartGroup, folderScopeFilter, resolveFolderScope } from '../domain/folder-scope.js';
 import type { WorkflowSummary } from '../domain/workflows.js';
 import type { N8nRestClient, TriggerNode, WorkflowTriggers } from '../host/n8n-client.js';
+import type { TriggerRead } from './trigger-read.js';
 import { readScheduleRules } from './schedule-rules.js';
 import { SchedulesView, type ScheduleScope, type SchedulesViewProps } from './SchedulesView.js';
 import { buildJobs, usableZone, type ScheduleJob } from './week.js';
 
 export interface ScheduleTabDeps {
-  n8nApi: Pick<N8nRestClient, 'listTriggers' | 'getInstanceTimezone' | 'getPublished'>;
+  n8nApi: Pick<N8nRestClient, 'getInstanceTimezone' | 'getPublished'>;
+  readTriggers: TriggerRead; // shared with the other tabs
   shared(): Pick<CommandHubSnapshot, 'workflows' | 'folders' | 'assignments' | 'smartGroups' | 'activeView' | 'loading' | 'error'>;
   clearScope(): void; // back at all workflows, in the Folder Panel too
   refreshShared(): Promise<void>; // ends after a refresh that started with or after this call; never rejects
@@ -79,7 +81,7 @@ export function createScheduleTab(deps: ScheduleTabDeps) {
   let error: string | null = null;
   let theme: SchedulesViewProps['theme'] = 'dark';
   let zone: string | null = null; // of n8n, as last read; this browser may not know it
-  let triggers: Map<string, WorkflowTriggers> | null = null; // as last read in this opening
+  let triggers: Map<string, Pick<WorkflowTriggers, 'versionId' | 'nodes'>> | null = null; // as last read in this opening, with our switches
   let jobs: SchedulesViewProps['jobs'] = [];
   let drawn = new Map<string, Version>(); // the remembered versions that the jobs were built with
   let request = 0; // the newest load; older answers are dropped
@@ -138,7 +140,7 @@ export function createScheduleTab(deps: ScheduleTabDeps) {
       build(); // the new list with the triggers we have, so that a switch shows at once
       draw();
       const [read, readZone] = await Promise.all([
-        deps.n8nApi.listTriggers(shared.workflows),
+        deps.readTriggers(shared.workflows),
         how !== 'now' || !zone // once per opening, and on Try again
           ? deps.n8nApi.getInstanceTimezone().catch((err: unknown) => {
               if (zone) return zone;
@@ -196,7 +198,7 @@ export function createScheduleTab(deps: ScheduleTabDeps) {
       sent = true;
       await deps.switchWorkflow({ ...workflow, versionId: now.versionId, checksum: now.checksum }, on, on ? version?.versionId : undefined);
       if (!on || !version) return;
-      if (version.nodes) triggers?.set(id, { workflowId: id, ...version }); // until the triggers are read again
+      if (version.nodes) triggers?.set(id, version); // until the triggers are read again
       // Another tab may have switched it off again before this answer came
       if (versions.read().get(id)?.at === version.at) versions.remove(id);
     };

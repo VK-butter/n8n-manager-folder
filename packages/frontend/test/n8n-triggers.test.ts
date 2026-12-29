@@ -106,7 +106,7 @@ describe('N8nRestClient.listTriggers', () => {
       summary('a', { active: true, versionId: 'v2', activeVersionId: 'v1' }),
       summary('b'),
     ]);
-    expect(result[0]).toEqual({ workflowId: 'a', versionId: 'v1', nodes: null });
+    expect(result[0]).toEqual({ workflowId: 'a', published: true, versionId: 'v1', nodes: null });
     expect(hourOf(result[1])).toBe(7);
   });
 
@@ -203,6 +203,34 @@ describe('N8nRestClient.listTriggers', () => {
     rows[0]!.activeVersionId = 'v1'; // v1 was no longer used
     details.a = { id: 'a', activeVersionId: 'v1', activeVersion: { nodes: [schedule(9)] } };
     expect(await read()).toEqual([['a'], [9, 7]]);
+  });
+
+  it('says whether each workflow is published, as of the row that the nodes come from', async () => {
+    stubFetch(
+      [
+        { id: 'a', versionId: 'v2', activeVersionId: 'v2', nodes: [] },
+        { id: 'b', versionId: 'v2', activeVersionId: null, nodes: [] }, // switched off after the earlier list
+        { id: 'c', versionId: 'v2', activeVersionId: 'v1', nodes: [] }, // switched off after this list
+        { id: 'd', nodes: [] }, // an n8n that sends no versions
+      ],
+      { c: { id: 'c', active: false, activeVersionId: null, activeVersion: null } },
+    );
+    const result = await new N8nRestClient().listTriggers([
+      summary('a', { activeVersionId: null }),
+      summary('b', { active: true, activeVersionId: 'v1' }),
+      summary('c', { active: true, activeVersionId: 'v1' }),
+      summary('d', { active: true }),
+    ]);
+    expect(result.map((w) => w.published)).toEqual([true, false, false, true]);
+  });
+
+  it('hands over what the address of a trigger needs', async () => {
+    stubFetch([
+      { id: 'a', nodes: [{ id: '1', name: 'Hook', type: 'n8n-nodes-base.webhook', typeVersion: 2.1, webhookId: 'h1', parameters: {} }] },
+    ]);
+    const [w] = await new N8nRestClient().listTriggers([summary('a')]);
+    expect(w.nodes![0].webhookId).toBe('h1');
+    expect(w.nodes![0].typeVersion).toBe(2.1);
   });
 
   it('loads published versions at most 5 at a time', async () => {

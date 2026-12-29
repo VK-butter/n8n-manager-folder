@@ -49,11 +49,14 @@ export interface TriggerNode {
   id: string;
   name: string;
   type: string;
+  typeVersion?: number;
+  webhookId?: string; // part of its address; the editor gives it to every node that receives calls
   disabled?: boolean;
   parameters: Record<string, unknown>;
 }
 export interface WorkflowTriggers {
   workflowId: string;
+  published: boolean;
   versionId?: string | null; // the version that the nodes are from
   nodes: TriggerNode[] | null; // null: could not be loaded
 }
@@ -383,13 +386,14 @@ export class N8nRestClient implements N8nHostPort {
     const stale: { slot: WorkflowTriggers; key: string }[] = [];
     const result = targets.map((w) => {
       const row = rowOf.get(w.id);
+      // The nodes are from this row, so its versions say whether they run. The earlier list can be from before an edit.
+      const { versionId, activeVersionId } = row?.activeVersionId === undefined ? w : row;
       const slot: WorkflowTriggers = {
         workflowId: w.id,
+        published: row?.activeVersionId === undefined ? w.active : row.activeVersionId !== null,
         versionId: row?.versionId ?? w.versionId,
         nodes: Array.isArray(row?.nodes) ? triggersOf(row.nodes) : null,
       };
-      // The nodes are from this row, so its versions say whether they run. The earlier list can be from before an edit.
-      const { versionId, activeVersionId } = row?.activeVersionId === undefined ? w : row;
       if (!activeVersionId || activeVersionId === versionId) return slot;
       slot.versionId = activeVersionId;
       const key = `${w.id} ${activeVersionId}`;
@@ -405,6 +409,7 @@ export class N8nRestClient implements N8nHostPort {
         try {
           const now = await this.getPublished(slot.workflowId);
           slot.nodes = now.nodes;
+          slot.published = now.active;
           slot.versionId = now.activeVersionId;
           if (now.nodes && key === `${slot.workflowId} ${now.activeVersionId}`) used.set(key, now.nodes);
         } catch (err) {

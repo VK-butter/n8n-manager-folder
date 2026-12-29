@@ -244,6 +244,19 @@ function createHarness(opts?: {
 }
 
 describe('CommandHubController', () => {
+  it('has a new list of workflows after every refresh, and the same one in between', async () => {
+    // The tabs share one read of the triggers per list
+    const { controller } = createHarness();
+    controller.openHub('schedule');
+    await controller.refreshData();
+    const { workflows } = controller.getSnapshot();
+    controller.pickHubTab('workflow');
+    controller.setActiveView({ kind: 'folder', folderId: 'f-root' });
+    expect(controller.getSnapshot().workflows).toBe(workflows);
+    await controller.refreshData();
+    expect(controller.getSnapshot().workflows).not.toBe(workflows);
+  });
+
   it('hydrates data lazily on openHub, deduplicates concurrent refreshes, and handles 401 vs 500', async () => {
     const { controller, folderService, onModalOpenChange } = createHarness({
       workflows: [

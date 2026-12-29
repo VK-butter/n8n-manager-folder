@@ -234,7 +234,7 @@ describe('buildJobs', () => {
     type: 'n8n-nodes-base.scheduleTrigger',
     parameters: { rule: { interval: [{ field: 'days', triggerAtHour: hour }] } },
   });
-  const trig = (workflowId: string, nodes: WorkflowTriggers['nodes']): WorkflowTriggers => ({ workflowId, nodes });
+  const trig = (workflowId: string, nodes: WorkflowTriggers['nodes']) => ({ workflowId, nodes });
   const asg: WorkflowAssignment[] = [{ workflowId: 'a', folderId: 'f1', assignedAt: '2026-12-01T00:00:00Z' }];
 
   it('takes folder from the assignment, zone from the workflow or the instance', () => {
