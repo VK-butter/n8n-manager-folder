@@ -50,7 +50,8 @@ export async function createServer(options: ServerOptions = {}): Promise<{
     (storageDriver === 'postgres'
       ? new PostgresFolderStore(options.databaseUrl ?? process.env.DATABASE_URL ?? '')
       : new SqliteFolderStore(
-          options.sqlitePath ?? process.env.SQLITE_PATH ?? '/data/folder-manager.db'
+          options.sqlitePath ?? process.env.SQLITE_PATH ?? '/data/folder-manager.db',
+          options.now
         ));
 
   await store.init();

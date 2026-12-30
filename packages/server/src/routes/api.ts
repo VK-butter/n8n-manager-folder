@@ -128,13 +128,14 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiDependencies): 
 
       v1.get('/bootstrap', async (req): Promise<BootstrapResponse> => {
         const user = req.fmUser!;
-        const [folders, assignments, pins, smartGroups] = await Promise.all([
+        const [folders, deletedFolders, assignments, pins, smartGroups] = await Promise.all([
           deps.store.listFolders(),
+          deps.store.listDeletedFolders(),
           deps.store.listAssignments(),
           deps.store.listPins(user.id),
           deps.store.listSmartGroups(),
         ]);
-        return { user, folders, assignments, pins, smartGroups };
+        return { user, folders, deletedFolders, assignments, pins, smartGroups };
       });
 
       v1.post('/folders', async (req, reply) => {
@@ -154,7 +155,12 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiDependencies): 
       });
 
       v1.delete<{ Params: { id: string } }>('/folders/:id', async (req) => {
-        return deps.store.deleteFolder(req.params.id);
+        const user = req.fmUser!;
+        return deps.store.deleteFolder(req.params.id, user.email ?? user.id);
+      });
+
+      v1.post<{ Params: { id: string } }>('/folders/:id/restore', async (req) => {
+        return deps.store.restoreFolder(req.params.id);
       });
 
       v1.put<{ Params: { workflowId: string } }>('/assignments/:workflowId', async (req) => {

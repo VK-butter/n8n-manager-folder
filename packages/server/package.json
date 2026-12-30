@@ -5,7 +5,7 @@
   "type": "module",
   "main": "./dist/index.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"const fs=require('node:fs'); fs.mkdirSync('dist/store/migrations',{recursive:true}); fs.copyFileSync('src/store/migrations/001_init.sql','dist/store/migrations/001_init.sql');\"",
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('node:fs'); fs.cpSync('src/store/migrations','dist/store/migrations',{recursive:true});\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "start": "node dist/index.js"

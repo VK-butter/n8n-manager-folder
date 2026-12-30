@@ -2,6 +2,9 @@ import { z } from 'zod';
 
 export const MAX_FOLDER_DEPTH = 10;
 
+/** How long a deleted Managed Folder can be restored. */
+export const TRASH_DAYS = 30;
+
 const folderNameSchema = z
   .string()
   .trim()
