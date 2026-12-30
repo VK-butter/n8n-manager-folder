@@ -49,7 +49,7 @@ A card on the Dashboard tab, shared by everyone, with a name, an artwork and the
 _Avoid_: chart, report, bookmark, widget, the Command Hub itself
 
 **Linked Dashboard**:
-A Dashboard that belongs to one form or webhook of a published workflow and takes its name, address and folder from there, instead of from a person.
+A Dashboard that belongs to one form or webhook of a workflow and takes its name, address and folder from there, instead of from a person. It stays linked when the workflow is switched off, archived or deleted.
 _Avoid_: automatic card, synced card, webhook card
 
 **Team Pin**:
