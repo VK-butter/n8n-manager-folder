@@ -43,8 +43,8 @@ Seen while building it: a Smart Group such as Drafts leaves the week grid empty,
 
 Question (issue 62): how do adding, picking and editing a card look? The poster cards (I) and the frame (L) are decided and the same in all three.
 
-- **M, Side drawer:** a drawer beside the cards. One box takes an address or searches the forms and webhooks. Cards have their own Trash on the tab.
+- **M, Side drawer:** a drawer beside the cards. One box takes an address or searches the forms and webhooks. While it was compared, cards had their own Trash on the tab.
 - **N, On the card:** the poster opens in the grid, its name is typed on it, both ways to add lie side by side. Deleted cards are listed under the cards.
 - **O, Full list:** a page with every form and webhook, one click adds a card. Changing is a dialog. One Trash for cards and folders, in the Folder Panel.
 
-Verdict: open.
+Verdict (2026-12-30): **M for adding and for editing, with the one Trash of O.** The Trash row in the Folder Panel holds deleted cards and deleted folders. M now shows this combination.

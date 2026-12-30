@@ -1,9 +1,10 @@
-// PROTOTYPE variant M, "Side drawer": the cards stay in view, one box takes an address or searches the forms and webhooks.
+// PROTOTYPE variant M, "Side drawer", CHOSEN on 2026-12-30, with the one Trash of variant O: the cards stay in view, one box takes an address or searches the forms and webhooks.
 import { useState } from 'preact/hooks';
-import { ArtPicker, Byline, focusOnce, FolderName, FolderSelect, goesBack, KindIcon, LinkInfo, LinkQuestion, Notes, Poster, Taken } from './card-parts.js';
+import { ArtPicker, Byline, focusOnce, FolderName, FolderSelect, KindIcon, LinkInfo, LinkQuestion, Notes, Poster, Taken } from './card-parts.js';
 import { draftOf, newDraft, type Draft, type Hub } from './cards-model.js';
 import type { PageProps } from './DashboardRound.js';
-import { PlusIcon, TrashIcon, XIcon } from './Icons.js';
+import { PlusIcon, XIcon } from './Icons.js';
+import { TrashDialog } from './VariantO.js';
 
 const looksTyped = (text: string) => /:|^www\.|^[^\s]+\.[^\s]+/.test(text.trim());
 
@@ -81,45 +82,30 @@ function Form({ hub, draft, set, onDone }: { hub: Hub; draft: Draft; set: (d: Dr
 
 export function VariantM({ hub, shown, scope, view, setView, empty }: PageProps) {
   const close = () => setView({ at: 'cards' });
-  const isTrash = view.at === 'trash';
   return (
     <>
       <div class="vi-bar">
         <p>Pages your team opens next to n8n.</p>
-        <span class="dc-actions">
-          <button type="button" class="vi-btn" aria-expanded={isTrash} onClick={() => setView({ at: isTrash ? 'cards' : 'trash' })}><TrashIcon size={14} /> Trash {hub.trash.length}</button>
-          <button type="button" class="vi-btn is-solid" onClick={() => setView({ at: 'form', draft: newDraft(scope) })}><PlusIcon size={14} /> Add dashboard</button>
-        </span>
+        <button type="button" class="vi-btn is-solid" onClick={() => setView({ at: 'form', draft: newDraft(scope) })}><PlusIcon size={14} /> Add dashboard</button>
       </div>
-      <div class={`dm-split ${view.at === 'cards' ? '' : 'is-open'}`}>
+      <div class={`dm-split ${view.at === 'form' ? 'is-open' : ''}`}>
         <div>
           {empty}
           <ul class="vi-cards">
             {shown.map((c) => <li key={c.id}><Poster hub={hub} card={c} editing={view.at === 'form' && view.draft.id === c.id} onEdit={() => setView({ at: 'form', draft: draftOf(hub, c) })} /></li>)}
           </ul>
         </div>
-        {view.at !== 'cards' && (
-          <aside class="dm-drawer" aria-label={isTrash ? 'Trash' : 'Dashboard'}>
+        {view.at === 'form' && (
+          <aside class="dm-drawer" aria-label="Dashboard">
             <header>
-              <h2>{isTrash ? 'Trash' : view.at === 'form' && view.draft.id ? 'Change dashboard' : 'Add dashboard'}</h2>
+              <h2>{view.draft.id ? 'Change dashboard' : 'Add dashboard'}</h2>
               <button type="button" class="ft-close" aria-label="Close" onClick={close}><XIcon size={16} /></button>
             </header>
-            {view.at === 'form' && <Form key={view.draft.id ?? 'new'} hub={hub} draft={view.draft} set={(draft) => setView({ at: 'form', draft })} onDone={close} />}
-            {isTrash && (
-              <>
-                {hub.trash.length === 0 && <p class="dc-hint">The trash is empty. A deleted card stays here for 30 days.</p>}
-                <ul class="dc-rows">
-                  {hub.trash.map((c) => (
-                    <li key={c.id}>
-                      <span class="dc-row"><span><strong>{hub.nameOf(c)}</strong><small>Deleted by {c.deleted!.by}, {c.deleted!.day}</small><small>{goesBack(hub, c)}</small></span><button type="button" class="vi-btn" aria-label={`Restore ${hub.nameOf(c)}`} onClick={() => hub.restore(c.id)}>Restore</button></span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
+            <Form key={view.draft.id ?? 'new'} hub={hub} draft={view.draft} set={(draft) => setView({ at: 'form', draft })} onDone={close} />
           </aside>
         )}
       </div>
+      {view.at === 'trash' && <TrashDialog hub={hub} onDone={close} />}
     </>
   );
 }

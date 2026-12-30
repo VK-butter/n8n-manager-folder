@@ -91,8 +91,8 @@ export function DashboardRound({ look, onNotify }: { look: 'M' | 'N' | 'O'; onNo
           {SMART.map((s) => row(s, <CheckIcon size={13} />))}
           <div class="ft-row dc-nav-trash">
             <span class="ft-twist" />
-            <button type="button" class="ft-pick" onClick={() => (look === 'O' ? setView({ at: 'trash' }) : onNotify('Here this Trash holds only folders. Cards have their own on the Dashboard tab.'))}>
-              <TrashIcon size={14} /><span>Trash</span><small>{look === 'O' ? hub.trash.length + 1 : 1}</small>
+            <button type="button" class="ft-pick" onClick={() => (look !== 'N' ? setView({ at: 'trash' }) : onNotify('Here this Trash holds only folders. Cards have their own on the Dashboard tab.'))}>
+              <TrashIcon size={14} /><span>Trash</span><small>{look !== 'N' ? hub.trash.length + 1 : 1}</small>
             </button>
           </div>
         </nav>

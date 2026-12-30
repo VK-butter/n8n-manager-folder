@@ -106,7 +106,7 @@ function EditDialog({ hub, draft, set, onDone }: { hub: Hub; draft: Draft; set: 
   );
 }
 
-function TrashDialog({ hub, onDone }: { hub: Hub; onDone: () => void }) {
+export function TrashDialog({ hub, onDone }: { hub: Hub; onDone: () => void }) {
   const [folders, setFolders] = useState(DELETED_FOLDERS);
   return (
     <div class="do-shade" onClick={onDone}>
