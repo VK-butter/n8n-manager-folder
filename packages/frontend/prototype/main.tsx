@@ -14,11 +14,16 @@ import { VariantA } from './VariantA.js';
 import { VariantB } from './VariantB.js';
 import { VariantC } from './VariantC.js';
 import { FolderTabs } from './FolderTabs.js';
+import { DashboardRound } from './DashboardRound.js';
 import { VariantI } from './VariantI.js';
 import './prototype.css';
 
 // A-C were the first round, kept for comparison. D-H were rejected and removed.
 const VARIANTS: VariantMeta[] = [
+  // Fourth round: how adding, picking and editing a Dashboard card looks. The poster look and the frame (L) are decided.
+  { key: 'M', label: 'Side drawer' },
+  { key: 'N', label: 'On the card' },
+  { key: 'O', label: 'Full list' },
   // Third round: how the stacked folder tabs of the single Command Hub window look (ADR-0007).
   { key: 'J', label: 'One folder, tabs on its edge' },
   { key: 'K', label: 'Stack of folders' },
@@ -32,7 +37,7 @@ const VARIANTS: VariantMeta[] = [
 
 function readVariantFromUrl(): VariantKey {
   const raw = new URLSearchParams(window.location.search).get('variant')?.toUpperCase();
-  return VARIANTS.find((v) => v.key === raw)?.key ?? 'J';
+  return VARIANTS.find((v) => v.key === raw)?.key ?? 'M';
 }
 
 function readThemeFromUrl(): 'dark' | 'light' {
@@ -76,6 +81,7 @@ function PrototypeApp() {
     window.history.replaceState({}, '', url.toString());
   };
 
+  const isCardRound = variant === 'M' || variant === 'N' || variant === 'O';
   const isFolderRound = variant === 'J' || variant === 'K' || variant === 'L';
 
   const notify = (msg: string) => {
@@ -134,7 +140,7 @@ function PrototypeApp() {
 
   return (
     <>
-      <N8nShellFrame plain={variant === 'I' || isFolderRound} noEntry={isFolderRound}>
+      <N8nShellFrame plain={variant === 'I' || isFolderRound || isCardRound} noEntry={isFolderRound || isCardRound}>
         {variant === 'A' && <VariantA {...sharedProps} />}
         {variant === 'B' && <VariantB {...sharedProps} />}
         {variant === 'C' && <VariantC {...sharedProps} />}
@@ -144,10 +150,12 @@ function PrototypeApp() {
       {/* Outside the shell, as in n8n. Not keyed by variant, so that tab, scope and search survive a switch. */}
       {isFolderRound && <FolderTabs {...sharedProps} look={variant} twoTabs={twoTabs} />}
 
+      {isCardRound && <DashboardRound look={variant} onNotify={notify} />}
+
       {toast && <div class="proto-toast">{toast}</div>}
 
       <PrototypeSwitcher
-        variants={VARIANTS}
+        variants={isCardRound ? VARIANTS.slice(0, 3) : VARIANTS}
         current={variant}
         onSelect={selectVariant}
         theme={theme}

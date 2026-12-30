@@ -1,0 +1,108 @@
+/* PROTOTYPE round 4. Colours, buttons and posters come from variant-i.css, the window from folder-tabs.css. */
+.dc-window.has-guide { width: calc(96vw - 236px) !important; margin-left: -228px !important; }
+.dc-nav { display: flex; flex-direction: column; }
+.dc-nav-trash { margin-top: auto; padding-top: 6px; }
+.dc-left { color: var(--ink-2); }
+.vi-root .vi-btn { gap: 6px; }
+.vi-root .vi-btn.is-solid:hover { background: color-mix(in oklab, var(--ink) 86%, var(--bg)); }
+.vi-root button:disabled { opacity: 0.45; cursor: default; }
+.dc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dc-self { justify-self: start; }
+
+/* Posters: closed ones lose their colour, the reason stays readable */
+.vi-root .dc-card .vi-card-open { transition: opacity 0.15s; }
+.dc-card.is-closed { background: var(--raise) !important; color: var(--ink) !important; box-shadow: inset 0 0 0 1px var(--line-2); }
+.dc-card.is-closed svg:not(.vi-card-tools svg) { filter: grayscale(1); opacity: 0.32; }
+.dc-closed { margin-top: 10px; padding: 2px 9px; align-self: flex-start; border: 1px solid var(--line-2); border-radius: 11px; background: var(--bg); font-size: 13px; font-weight: 500; }
+.dc-card.is-editing { outline: 3px solid var(--ink); outline-offset: 3px; }
+
+/* Form pieces */
+.dc-form { display: grid; gap: 16px; }
+.dc-field { display: grid; gap: 6px; font-weight: 500; }
+.dc-field :is(input, select) { width: 100%; font-weight: 400; }
+.dc-hint, .dc-by { color: var(--ink-2); }
+.dc-by { font-size: 13px; }
+.dc-wrong { color: #ff8d7e; }
+html[data-theme='light'] .dc-wrong { color: #b3281a; }
+.vi-root .dc-notes { display: grid; gap: 8px; padding: 12px 14px; border-radius: 9px; background: var(--raise); }
+.dc-ask { display: flex; flex-wrap: wrap; gap: 10px 8px; padding: 14px; border: 1px solid var(--ink-2); border-radius: 9px; }
+.dc-ask p { flex-basis: 100%; }
+.vi-root .dc-ask .vi-btn { height: 32px; }
+.dc-link { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line-2); border-radius: 9px; color: var(--ink-2); }
+.dc-link strong { color: var(--ink); }
+.vi-root .dc-link-head { display: flex; align-items: center; gap: 12px; }
+.dc-link-head span { display: grid; }
+.dc-arts { display: flex; flex-wrap: wrap; gap: 8px; }
+.vi-root .dc-arts > button:not(.vi-btn) { width: 40px; height: 40px; padding: 0; overflow: hidden; border: 0; border-radius: 9px; }
+.dc-arts svg { display: block; width: 32px; height: 32px; margin: 8px auto 0; }
+.vi-root .dc-arts > [aria-pressed='true'] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
+.dc-arts .vi-btn { height: 40px; }
+.dc-folder { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; white-space: nowrap; }
+
+.dc-rows li { border-bottom: 1px solid var(--line); }
+.vi-root .dc-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; padding: 8px 6px; border: 0; background: none; text-align: left; }
+.dc-row > svg { flex: none; color: var(--ink-2); }
+.dc-row > span:not(.dc-folder, .dc-taken) { display: grid; flex: 1; min-width: 0; }
+.dc-row strong { overflow-wrap: anywhere; }
+.vi-root :is(button, label).dc-row:hover { background: var(--raise); }
+.is-no strong { color: var(--ink-2); font-weight: 400; }
+.dc-taken { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--ink-2); font-size: 13px; white-space: nowrap; }
+
+/* M: drawer */
+.dm-split.is-open { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 20px; align-items: start; }
+.dm-split.is-open .vi-cards { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.dm-drawer { position: sticky; top: 0; display: grid; gap: 14px; max-height: calc(92vh - 120px); padding: 16px 20px 20px; overflow-y: auto; border: 1px solid var(--line-2); border-radius: 12px; }
+:is(.dm-drawer, .do-dialog) > header { display: flex; align-items: center; justify-content: space-between; }
+
+/* N: the poster opens in the grid */
+.dn-grid { grid-auto-flow: dense; }
+.vi-root .dn-add { display: grid; place-content: center; justify-items: center; gap: 8px; width: 100%; height: 180px; border: 2px dashed var(--line-2); border-radius: 20px; background: none; font-weight: 500; }
+.vi-root .dn-add:hover { border-color: var(--ink-2); background: var(--raise); }
+.dn-wide { grid-column: 1 / -1; }
+.dn-bench { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 24px; padding: 18px; border: 1px solid var(--line-2); border-radius: 24px; }
+.dn-left, .dn-right { display: grid; gap: 16px; align-content: start; min-width: 0; }
+.dn-poster { display: flex; flex-direction: column; height: 200px; padding: 16px 18px; overflow: hidden; }
+.dn-poster strong { font-size: 17px; font-weight: 600; }
+.vi-root .dn-poster small { color: inherit; padding: 2px 0; }
+.vi-root .dn-poster input { width: 100%; height: 34px; margin: -4px 0 0 -8px; padding: 0 8px; border: 2px dashed currentColor; border-radius: 8px; background: none; color: inherit; font-size: 17px; font-weight: 600; }
+.vi-root .dn-poster input::placeholder { color: inherit; opacity: 0.75; }
+.dn-poster svg { position: absolute; right: 12px; bottom: -14px; width: 116px; height: 116px; }
+.dn-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(212px, 1fr)); gap: 12px 24px; }
+.dn-ways fieldset { display: grid; gap: 12px; align-content: start; min-width: 0; margin: 0; padding: 0; border: 0; }
+.dn-ways legend { padding: 0; margin-bottom: 10px; font-weight: 600; }
+.dn-list { max-height: 260px; overflow-y: auto; border-top: 1px solid var(--line); }
+.vi-root .dn-list input { flex: none; width: 16px; height: 16px; accent-color: var(--ink); }
+.dn-trash { margin-top: 40px; padding-bottom: 40px; }
+.dn-trash summary { padding: 8px 0; font-weight: 500; cursor: pointer; }
+.dn-trash ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 0 28px; margin-top: 8px; }
+.dn-deleted { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.dn-deleted > span:nth-child(2) { display: grid; flex: 1; min-width: 0; }
+.dn-thumb { flex: none; width: 56px; height: 56px; overflow: hidden; border-radius: 12px; }
+.dn-thumb svg { display: block; width: 44px; height: 44px; margin: 12px auto 0; }
+
+/* O: page and dialogs */
+.do-typed { margin-bottom: 36px; }
+.vi-root .do-typed h2 { margin-bottom: 12px; }
+.do-typed form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 12px; }
+.do-typed .dc-field { flex: 1 1 180px; }
+.do-typed .do-url { flex: 2 1 320px; }
+.do-typed > :is(.dc-notes, .dc-ask) { max-width: 820px; margin-top: 12px; }
+.vi-root .do-table { margin-top: 8px; }
+.do-table td { height: 58px; }
+.do-table td small { display: block; }
+.do-table .do-know { min-width: 220px; white-space: normal; }
+.do-table .is-no strong { color: var(--ink-2); }
+.do-shade { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgb(6 7 10 / 0.6); }
+.do-dialog { display: grid; gap: 14px; width: min(520px, 92vw); max-height: 86vh; padding: 18px 24px 24px; overflow-y: auto; border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg); }
+.do-dialog.is-wide { width: min(980px, 92vw); }
+.do-dialog h3 { margin: 6px 0 0; font-size: 14px; font-weight: 600; }
+
+/* The helper for whoever tries it. Not part of the design. */
+.dc-guide { position: fixed; right: 12px; top: 4vh; z-index: 950; width: 212px; padding: 4px; border: 2px dashed #ff6d5a; border-radius: 12px; background: #fffaf3; color: #2a2018; font: 400 13px/1.45 'Noto Sans Thai', 'Leelawadee UI', system-ui, sans-serif; }
+.dc-guide :is(button, label) { font: inherit; color: inherit; cursor: pointer; }
+.dc-guide-head { width: 100%; padding: 8px; border: 0; background: none; font-weight: 600 !important; text-align: left; }
+.dc-guide ol { margin: 0 0 6px; padding: 0 6px 0 26px; }
+.dc-guide li button { width: 100%; padding: 5px 4px; border: 0; border-radius: 6px; background: none; text-align: left; }
+.dc-guide li button:hover { background: #ffe5d3; }
+.dc-guide label { display: flex; gap: 8px; padding: 6px 8px; border-top: 1px solid #ecdccb; }
+@media (max-width: 1100px) { .dm-split.is-open { grid-template-columns: minmax(0, 1fr) 340px; } .dn-bench { grid-template-columns: minmax(0, 1fr); } }
