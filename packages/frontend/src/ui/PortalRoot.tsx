@@ -9,6 +9,7 @@ import { ActopusMark, Check, X } from './Icons.js';
 import { SidebarTree } from './SidebarTree.js';
 import { createLayers, Dialog, LayersContext, type Layers } from './layers.js';
 import { SmartGroupModal } from './SmartGroupModal.js';
+import { TrashDialog } from './TrashDialog.js';
 import { WorkflowActionMenu, type MenuAnchor } from './WorkflowActionMenu.js';
 
 /** The tab row has room for four: Workflow, Schedule, Form & Webhook, Dashboard. A tab shows only when its page works. */
@@ -470,7 +471,7 @@ export function PortalRoot({ snapshot, controller, schedule, layers: given, laun
               This will promote <strong>{modal.childCount}</strong> child folder(s) and{' '}
               <strong>{modal.workflowCount}</strong> workflow assignment(s){' '}
               {modal.folder.parentId ? 'to its parent folder' : 'to Unassigned'}. Workflows in
-              n8n will <strong>not</strong> be deleted.
+              n8n will <strong>not</strong> be deleted. You can restore the folder from the Trash for 30 days.
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
               <button type="button" class="fm-btn" onClick={() => controller.closeModal()}>
@@ -488,6 +489,8 @@ export function PortalRoot({ snapshot, controller, schedule, layers: given, laun
             </div>
         </Dialog>
       )}
+
+      {modal.kind === 'trash' && <TrashDialog snapshot={snapshot} controller={controller} />}
 
       {modal.kind === 'delete-workflow' && (
         <Dialog data-testid="fm-delete-workflow-modal" onClose={() => controller.closeModal()}>

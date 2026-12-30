@@ -8,6 +8,7 @@ import {
   type TreeNode,
 } from '../domain/command-hub-controller.js';
 import { computeReorderedSiblingIds } from '../domain/folder-paths.js';
+import { TrashRow } from './TrashDialog.js';
 import {
   ActopusMark,
   ChevronDown,
@@ -640,6 +641,8 @@ export function SidebarTree({ snapshot, controller }: SidebarTreeProps) {
           </div>
         </section>
       </div>
+
+      <TrashRow snapshot={snapshot} controller={controller} />
 
       <div class="fm-sidebar-footer">
         <span>{snapshot.allVisibleWorkflowCount} workflows</span>

@@ -15,6 +15,7 @@ export interface DeletedFolder {
   name: string;
   parentId: string | null; // where it was; that folder may be gone too
   deletedAt: string;
+  expiresAt: string; // from then on it cannot be restored
   deletedBy: string; // e-mail of the n8n account, or its id when it has none
 }
 

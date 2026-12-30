@@ -72,6 +72,8 @@ interface SmartGroupRow {
   updated_at: string;
 }
 
+const TRASH_MS = TRASH_DAYS * 24 * 60 * 60 * 1000;
+
 // The pins on a folder in the trash stay in the table, so that a restore brings them back
 const PINS_OF_USER = `
   SELECT * FROM pins
@@ -420,7 +422,7 @@ export class SqliteFolderStore implements FolderStore {
   }
 
   private trashCutoff(): string {
-    return new Date(this.now() - TRASH_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    return new Date(this.now() - TRASH_MS).toISOString();
   }
 
   private emptyExpiredTrash(db: DatabaseSyncType): void {
@@ -445,6 +447,7 @@ export class SqliteFolderStore implements FolderStore {
       name: row.name,
       parentId: row.parent_id,
       deletedAt: row.deleted_at,
+      expiresAt: new Date(Date.parse(row.deleted_at) + TRASH_MS).toISOString(),
       deletedBy: row.deleted_by,
     }));
   }
@@ -456,7 +459,7 @@ export class SqliteFolderStore implements FolderStore {
         .prepare('SELECT * FROM deleted_folders WHERE id = ?')
         .get(id) as unknown as DeletedFolderRow | undefined;
       if (!deleted) {
-        throw new StoreError('FOLDER_NOT_FOUND', `Folder ${id} is not in the trash`);
+        throw new StoreError('FOLDER_NOT_FOUND', 'This folder is not in the trash any more');
       }
 
       const hasParent = db.prepare('SELECT 1 FROM folders WHERE id = ?').get(deleted.parent_id);

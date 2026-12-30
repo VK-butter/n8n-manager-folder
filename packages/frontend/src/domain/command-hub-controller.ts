@@ -3,6 +3,7 @@ import type {
   CreateFolderInput,
   CreatePinInput,
   CreateSmartGroupInput,
+  DeletedFolder,
   DeleteFolderResult,
   ManagedFolder,
   PinnedItem,
@@ -46,6 +47,7 @@ export interface FolderServicePort {
   updateFolder(id: string, input: UpdateFolderInput): Promise<ManagedFolder>;
   reorderFolders(input: ReorderFoldersInput): Promise<ManagedFolder[]>;
   deleteFolder(id: string): Promise<DeleteFolderResult>;
+  restoreFolder(id: string): Promise<ManagedFolder>;
   assignWorkflow(workflowId: string, folderId: string | null): Promise<{ assignment: WorkflowAssignment | null }>;
   deleteAssignment(workflowId: string): Promise<{ removedWorkflowIds: string[] }>;
   bulkAssign(workflowIds: string[], folderId: string | null): Promise<{ assignments: WorkflowAssignment[] }>;
@@ -92,6 +94,7 @@ export type CommandHubDialogState =
   | { kind: 'bulk-organizer' }
   | { kind: 'smart-group'; editing?: SmartGroup }
   | { kind: 'delete-folder'; folder: ManagedFolder; childCount: number; workflowCount: number }
+  | { kind: 'trash' }
   | { kind: 'delete-workflow'; workflow: WorkflowSummary }
   | { kind: 'edit-tags'; workflow: WorkflowSummary };
 
@@ -109,6 +112,7 @@ const FOLDER_PANEL_ACTIONS = new Set([
   'renameFolder',
   'reorderFolder',
   'confirmDeleteFolder',
+  'restoreFolder',
   'assignWorkflow',
   'togglePin',
   'saveSmartGroup',
@@ -120,6 +124,7 @@ export interface CommandHubSnapshot {
   busyAction: string | null;
   error: string | null;
   folders: ManagedFolder[];
+  deletedFolders: DeletedFolder[];
   assignments: WorkflowAssignment[];
   pins: PinnedItem[];
   smartGroups: SmartGroup[];
@@ -226,6 +231,7 @@ interface RawState {
   busyAction: string | null;
   error: string | null;
   folders: ManagedFolder[];
+  deletedFolders: DeletedFolder[];
   assignments: WorkflowAssignment[];
   pins: PinnedItem[];
   smartGroups: SmartGroup[];
@@ -436,6 +442,7 @@ export class CommandHubController {
       busyAction: null,
       error: null,
       folders: [],
+      deletedFolders: [],
       assignments: [],
       pins: [],
       smartGroups: [],
@@ -679,6 +686,10 @@ export class CommandHubController {
     this.commit({ modal: { kind: 'smart-group', editing }, error: null, openWorkflowMenuId: null });
   }
 
+  openTrash(): void {
+    this.commit({ modal: { kind: 'trash' }, error: null, openWorkflowMenuId: null });
+  }
+
   openTagsModal(workflow: WorkflowSummary): void {
     this.commit({ modal: { kind: 'edit-tags', workflow }, error: null, openWorkflowMenuId: null });
   }
@@ -768,6 +779,7 @@ export class CommandHubController {
         error: dependencyError,
         loadError: null,
         folders: boot.folders,
+        deletedFolders: boot.deletedFolders ?? [], // an older Folder Service sends none
         assignments: boot.assignments,
         pins: boot.pins,
         smartGroups: boot.smartGroups,
@@ -879,10 +891,27 @@ export class CommandHubController {
           : this.raw.activeView;
       this.commit({
         folders: boot.folders,
+        deletedFolders: boot.deletedFolders ?? [],
         assignments: boot.assignments,
         pins: boot.pins,
         activeView: nextView,
         modal: { kind: 'none' },
+      });
+    });
+  }
+
+  restoreFolder(folderId: string): Promise<boolean> {
+    return this.runMutation('restoreFolder', async () => {
+      const { parentId } = await this.opts.folderService.restoreFolder(folderId);
+      const boot = await this.opts.folderService.bootstrap();
+      const expanded = new Set(this.raw.prefs.expandedFolderIds);
+      if (parentId) expanded.add(parentId);
+      this.commit({
+        folders: boot.folders,
+        deletedFolders: boot.deletedFolders ?? [],
+        assignments: boot.assignments,
+        pins: boot.pins,
+        prefs: this.updatePrefs({ expandedFolderIds: Array.from(expanded) }),
       });
     });
   }

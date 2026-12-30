@@ -19,7 +19,8 @@ The **Folder Service** stores **Managed Folders**, strict 1-to-1 workflow assign
 3. **Managed Folder CRUD & Promote-on-Delete**:
    - `POST /v1/folders` (`{ name, parentId?, sortOrder? }`) -> `201 ManagedFolder` (validates max nesting depth `<= 10`).
    - `PATCH /v1/folders/:id` (`{ name?, parentId?, sortOrder? }`) -> `200 ManagedFolder` (rejects ancestor cycles with `400 CYCLE_DETECTED` and depth overflow with `400 MAX_DEPTH_EXCEEDED`).
-   - `DELETE /v1/folders/:id` -> `200 { deletedId, promotedFolderCount, promotedAssignmentCount }`: atomically promotes direct child folders (`parent_id = deleted.parent_id`) and workflow assignments (`folder_id = deleted.parent_id`, or removes assignment rows to **Unassigned** when `deleted.parent_id === null`), removes folder pins (`target_type = 'folder'`), and **never** touches workflows in n8n.
+   - `DELETE /v1/folders/:id` -> `200 { deletedId, promotedFolderCount, promotedAssignmentCount }`: atomically promotes direct child folders (`parent_id = deleted.parent_id`) and workflow assignments (`folder_id = deleted.parent_id`, or removes assignment rows to **Unassigned** when `deleted.parent_id === null`), hides folder pins (`target_type = 'folder'`), keeps the folder in the trash for 30 days, and **never** touches workflows in n8n.
+   - `POST /v1/folders/:id/restore` -> `200` with the folder, or `404` when it is not in the trash. `GET /v1/bootstrap` lists the trash as `deletedFolders`.
 
 4. **Strict 1-to-1 Workflow Assignments & Safe Orphan Reconciliation**:
    - `PUT /v1/assignments/:workflowId` (`{ folderId: string | null }`) -> upserts `(workflow_id PK, folder_id)` atomically when `folderId` is non-null, or deletes the assignment when `null` (**Unassigned**).

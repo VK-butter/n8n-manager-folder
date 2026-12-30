@@ -182,6 +182,7 @@ function createPortalTestRig(opts?: {
       assignments: [...assignments],
       pins: [...pins],
       smartGroups: [...smartGroups],
+      deletedFolders: [],
     })),
     createFolder: vi.fn(async (_input: CreateFolderInput) => {
       throw new Error('unused');
@@ -190,6 +191,7 @@ function createPortalTestRig(opts?: {
       throw new Error('unused');
     }),
     reorderFolders: vi.fn(async () => []),
+    restoreFolder: vi.fn(),
     deleteFolder: vi.fn(async (id: string) => ({
       deletedId: id,
       promotedFolderCount: 0,

@@ -63,7 +63,9 @@ function createHarness(opts?: {
       assignments: [...assignments],
       pins: [...pins],
       smartGroups: [...smartGroups],
+      deletedFolders: [],
     })),
+    restoreFolder: vi.fn(),
     createFolder: vi.fn(async (input: CreateFolderInput) => {
       const created: ManagedFolder = {
         id: `f-${idSeq++}`,

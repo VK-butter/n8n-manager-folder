@@ -36,8 +36,8 @@ describe('Folder trash', () => {
     await store.deleteFolder(b, 'ben@example.local');
 
     expect(await store.listDeletedFolders()).toEqual([
-      { id: b, name: 'B', parentId: null, deletedBy: 'ben@example.local', deletedAt: '2026-12-02T00:00:00.000Z' },
-      { id: a, name: 'A', parentId: null, deletedBy: ANN, deletedAt: '2026-12-01T00:00:00.000Z' },
+      { id: b, name: 'B', parentId: null, deletedBy: 'ben@example.local', deletedAt: '2026-12-02T00:00:00.000Z', expiresAt: '2027-01-01T00:00:00.000Z' },
+      { id: a, name: 'A', parentId: null, deletedBy: ANN, deletedAt: '2026-12-01T00:00:00.000Z', expiresAt: '2026-12-31T00:00:00.000Z' },
     ]);
   });
 

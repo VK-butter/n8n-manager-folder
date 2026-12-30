@@ -54,6 +54,12 @@ export class FolderApiClient implements FolderServicePort {
     });
   }
 
+  restoreFolder(id: string): Promise<ManagedFolder> {
+    return this.request<ManagedFolder>(`/folders/${encodeURIComponent(id)}/restore`, {
+      method: 'POST',
+    });
+  }
+
   assignWorkflow(
     workflowId: string,
     folderId: string | null,

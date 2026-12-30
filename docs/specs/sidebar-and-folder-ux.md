@@ -32,6 +32,8 @@ Mounted as a dedicated scrollable flex section inside `#side-menu` directly belo
    - Shows live workflow count per folder (respecting current archived visibility or showing non-archived count).
    - Inline actions: `+` create root/subfolder, rename, move/reparent, pin/unpin, delete.
    - **Folder Deletion Invariant:** Deleting a non-empty **Managed Folder** displays a confirmation dialog showing the count of child folders and assigned workflows, then **atomically promotes** direct child folders and workflows up to the deleted folder's `parent_id` (or **Unassigned** if deleted at root). Workflows in n8n are **never** deleted.
+   - **Trash:** A deleted **Managed Folder** stays in the **Trash** for 30 days, with who deleted it (the email of the n8n account) and when. Everyone may delete, sees the Trash and can restore from it. There is no button to remove a folder from it earlier. It opens from the last row of the Folder Panel.
+   - **Restore:** The folder comes back with its name, its position and the pins of every user, inside the parent that it had, or at the top level when that parent is gone. The workflows and child folders that were directly in it come back into it, except those that somebody has moved since; they stay where they are. A restore that would nest folders deeper than 10 levels is refused.
    - Acts as an HTML5 Drag-and-Drop target (`application/x-n8n-fm-workflow`) to move workflows into the target folder (or onto **Unassigned** to clear assignment).
 
 3. **Tier 3 — Smart Groups**:

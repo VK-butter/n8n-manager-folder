@@ -13,8 +13,12 @@ The self-hosted sidecar service that serves the embedded UI bundle and persists 
 _Avoid_: backend proxy, plugin server, sidecar API
 
 **Managed Folder**:
-A shared hierarchical workflow folder owned by the Folder Service, where each workflow belongs to at most one folder, sibling ordering and nesting are shared across users, selecting a parent folder rolls up all workflows across its descendant subtree, and deleting a folder promotes its child folders and workflows upward without deleting workflows in n8n.
+A shared hierarchical workflow folder owned by the Folder Service, where each workflow belongs to at most one folder, sibling ordering and nesting are shared across users, selecting a parent folder rolls up all workflows across its descendant subtree, and deleting a folder promotes its child folders and workflows upward without deleting workflows in n8n and puts the folder in the Trash.
 _Avoid_: native folder, directory, project, bucket
+
+**Trash**:
+The shared list of deleted Managed Folders, each with who deleted it and when, from which everyone can restore a folder for 30 days.
+_Avoid_: recycle bin, archive (that is a state of a workflow in n8n), history
 
 **Unassigned**:
 The virtual root view containing workflows that are not currently assigned to any Managed Folder.
