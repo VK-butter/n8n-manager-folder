@@ -44,6 +44,18 @@ _Avoid_: folder filter, active view, selected folder
 A trigger through which something outside n8n can start a workflow over the web: a form, a webhook, a chat, an MCP server or the trigger of an app such as Telegram.
 _Avoid_: endpoint, URL, webhook (that is only one kind)
 
+**Dashboard**:
+A card on the Dashboard tab, shared by everyone, with a name, an artwork and the address of a page worth opening, which opens in a new browser tab. It belongs to at most one Managed Folder.
+_Avoid_: chart, report, bookmark, widget, the Command Hub itself
+
+**Linked Dashboard**:
+A Dashboard that belongs to one form or webhook of a workflow and takes its name, address and folder from there, instead of from a person. It stays linked when the workflow is switched off, archived or deleted.
+_Avoid_: automatic card, synced card, webhook card
+
+**Team Pin**:
+A pin on a Dashboard that is the same for everyone and keeps it before all Dashboards without one.
+_Avoid_: Pinned Item (that is one user's bookmark in the Folder Panel), favorite, global pin
+
 **Pinned Item**:
 A per-user bookmark of a workflow or Managed Folder persisted in the Folder Service to stay fixed at the top of that user's Folder Panel.
 _Avoid_: favorite, star, shortcut
