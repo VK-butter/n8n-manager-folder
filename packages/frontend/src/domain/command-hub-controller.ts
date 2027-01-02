@@ -201,7 +201,7 @@ export function buildFolderTree(
   const build = (parentId: string | null): TreeNode[] => {
     const items = (byParent.get(parentId) ?? []).slice().sort((a, b) => {
       if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-      return a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name, 'en'); // as the Folder Service sorts
     });
     const nodes: TreeNode[] = [];
     for (const folder of items) {
@@ -931,7 +931,7 @@ export class CommandHubController {
         prefs: this.updatePrefs({ expandedFolderIds: Array.from(expanded) }),
       });
       if (refused) throw refused;
-      if (this.raw.loadError !== null) void this.refreshData(); // the service answers again
+      if (this.raw.loadError !== null && !this.raw.loading) void this.refreshData(); // the service answers again
     });
   }
 

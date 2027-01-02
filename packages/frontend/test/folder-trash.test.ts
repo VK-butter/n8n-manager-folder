@@ -248,6 +248,24 @@ describe('Trash in the Folder Panel', () => {
     expect($('fm-trash-dialog')!.textContent).toContain(refuse);
   });
 
+  it('keeps the reason of a refusal after two restores that follow a failed refresh', async () => {
+    trash!.push(deleted('t3', 'Third', null, 3, 'ann@example.local'));
+    await openWindow();
+    await press({ key: 'Escape' });
+    down = true;
+    await openWindow();
+    await click($('fm-open-trash')!);
+    down = false;
+    const finish = holdRefresh();
+    await click($('fm-restore-folder-Tax')!);
+    await click($('fm-restore-folder-Payroll')!);
+    refuse = 'Would nest too deep';
+    await click($('fm-restore-folder-Third')!);
+    await finish();
+    expect($('fm-trash-dialog')!.textContent).toContain(refuse);
+    expect($('fm-folder-item-Tax')).not.toBeNull();
+  });
+
   it('no longer says that the Trash could not be read after a restore', async () => {
     await openWindow();
     await press({ key: 'Escape' });

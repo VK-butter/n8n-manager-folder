@@ -129,8 +129,11 @@ interface OrderRow {
   sort_order: number;
 }
 
-/** As the browser sorts siblings. SQLite's NOCASE puts Thai names with a leading vowel, and letters like Ä, elsewhere. */
-const asShown = (a: OrderRow, b: OrderRow) => a.sort_order - b.sort_order || a.name.localeCompare(b.name);
+/**
+ * As the browser sorts siblings, with the same fixed language, because Thai and English browsers sort differently.
+ * SQLite's NOCASE puts Thai names with a leading vowel, and letters like Ä, elsewhere.
+ */
+const asShown = (a: OrderRow, b: OrderRow) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'en');
 
 export class SqliteFolderStore implements FolderStore {
   private db: DatabaseSyncType | null = null;
@@ -442,7 +445,9 @@ export class SqliteFolderStore implements FolderStore {
       const parent = parentInTrash.get(id);
       if (parent === undefined) return;
       const followed = before.slice(0, at).reverse().find((other) => areSiblings(other, parent));
-      order.splice(followed === undefined ? 0 : order.indexOf(followed) + 1, 0, id);
+      let place = followed === undefined ? 0 : order.indexOf(followed) + 1;
+      while (place < order.length && parentInTrash.has(order[place]!)) place += 1; // those were before this one too
+      order.splice(place, 0, id);
     });
 
     const setLive = db.prepare('UPDATE folders SET sort_order = ?, updated_at = ? WHERE id = ? AND sort_order <> ?');

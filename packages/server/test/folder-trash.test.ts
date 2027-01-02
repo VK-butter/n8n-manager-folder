@@ -223,11 +223,20 @@ describe('Folder trash', () => {
       expect(await names(ids.Finance!)).toBe('M N O');
     });
 
+    it('stays for two of the same parent, one deleted before it and one after it', async () => {
+      await addAll(null, 'Alpha', 'Beta', 'Finance');
+      await addAll(ids.Finance!, 'J', 'K', 'N', 'O');
+      for (const name of ['K', 'Finance', 'N']) await store.deleteFolder(ids[name]!, ANN);
+      await order('Beta', null, 'Beta', ...(await names()).split(' ').filter((n) => n !== 'Beta'));
+      for (const name of ['Finance', 'N', 'K']) await store.restoreFolder(ids[name]!);
+      expect(await names(ids.Finance!)).toBe('J K N O');
+    });
+
     it('stays for names that the browser sorts in another way than the database', async () => {
-      const all = ['กฎหมาย', 'หลัก', 'แผนก', 'อื่น', 'Ärzte', 'Zed'].sort((a, b) => a.localeCompare(b));
+      const all = ['กฎหมาย', 'หลัก', 'แผนก', 'อื่น', 'Ärzte', 'Zed'].sort((a, b) => a.localeCompare(b, 'en'));
       for (const name of all) ids[name] = await add(name);
       const shown = async () =>
-        (await store.listFolders()).sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)).map((f) => f.name);
+        (await store.listFolders()).sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'en')).map((f) => f.name);
       for (const name of all) {
         await store.deleteFolder(ids[name]!, ANN);
         const rest = all.filter((n) => n !== name);
