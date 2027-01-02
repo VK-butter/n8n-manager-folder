@@ -164,7 +164,6 @@ describe('Folder trash', () => {
   it('keeps a deleted folder for 30 days', async () => {
     const kept = await add('Kept');
     const lost = await add('Lost');
-    await store.createPin('u1', { targetType: 'folder', targetId: lost });
     await store.deleteFolder(kept, ANN);
     await store.deleteFolder(lost, ANN);
 
@@ -176,6 +175,51 @@ describe('Folder trash', () => {
     expect(await trash()).toEqual([]);
     await expect(store.restoreFolder(lost)).rejects.toMatchObject({ code: 'FOLDER_NOT_FOUND' });
     await expect(store.restoreFolder(kept)).rejects.toMatchObject({ code: 'FOLDER_NOT_FOUND' });
+  });
+
+  describe('the place among its siblings', () => {
+    const names = async (parentId: string | null = null) =>
+      (await store.listFolders()).filter((f) => f.parentId === parentId).map((f) => f.name).join(' ');
+    const ids: Record<string, string> = {};
+    const addAll = async (parentId: string | null, ...all: string[]) => {
+      for (const [sortOrder, name] of all.entries()) ids[name] = (await store.createFolder({ name, parentId, sortOrder })).id;
+    };
+    /** As the browser does it: the folders that it sees, in the new order. */
+    const order = (moved: string, targetParentId: string | null, ...all: string[]) =>
+      store.reorderFolders({ folderId: ids[moved]!, targetParentId, orderedSiblingIds: all.map((n) => ids[n]!) });
+
+    it('stays when others are put in a new order meanwhile', async () => {
+      await addAll(null, 'A', 'X', 'B', 'D', 'C');
+      await store.deleteFolder(ids.X!, ANN);
+      await order('C', null, 'A', 'B', 'C', 'D');
+      await store.restoreFolder(ids.X!);
+      expect(await names()).toBe('A X B C D');
+    });
+
+    it('stays when a sibling leaves, also the one before it', async () => {
+      const top = await add('Top');
+      const other = await add('Other');
+      await addAll(top, 'Alpha', 'Yak', 'Zed', 'Beta', 'Xtra');
+      await store.deleteFolder(ids.Zed!, ANN);
+      await order('Xtra', other, 'Xtra');
+      await order('Yak', other, 'Yak', 'Xtra');
+      await store.restoreFolder(ids.Zed!);
+      expect(await names(top)).toBe('Alpha Zed Beta');
+      expect(await names(other)).toBe('Yak Xtra');
+    });
+
+    it('stays for the first one, the last one and two in a row', async () => {
+      await addAll(null, 'First', 'A', 'X', 'Y', 'B', 'Last');
+      for (const name of ['Y', 'First', 'Last', 'X']) await store.deleteFolder(ids[name]!, ANN);
+      await order('A', null, 'B', 'A');
+      await order('A', null, 'A', 'B');
+      for (const name of ['X', 'Last', 'First', 'Y']) await store.restoreFolder(ids[name]!);
+      const now = await names();
+      expect(now.startsWith('First ')).toBe(true);
+      expect(now).toContain('X Y');
+      expect(now.indexOf('A')).toBeLessThan(now.indexOf('B'));
+      expect(now.indexOf('B')).toBeLessThan(now.indexOf('Last'));
+    });
   });
 });
 
@@ -227,6 +271,34 @@ describe('Migrations', () => {
     await store.restoreFolder('f1');
     await store.close();
     expect(read().rows[0]).toMatchObject([{ id: 'f1', parent_id: null }, { id: 'f2', parent_id: 'f1' }]);
+  });
+});
+
+describe('Expired folders', () => {
+  it('leave the database with their pins at the next delete', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'n8n-fm-expired-'));
+    let now = Date.parse('2026-12-01T00:00:00.000Z');
+    const store = new SqliteFolderStore(path.join(dir, 'folders.db'), () => now);
+    try {
+      await store.init();
+      const lost = (await store.createFolder({ name: 'Lost', parentId: null })).id;
+      const next = (await store.createFolder({ name: 'Next', parentId: null })).id;
+      await store.createPin('u1', { targetType: 'folder', targetId: lost });
+      await store.createPin('u1', { targetType: 'folder', targetId: next });
+      await store.assignWorkflow('w1', lost);
+      await store.deleteFolder(lost, ANN);
+      now += 30 * DAY;
+      await store.deleteFolder(next, ANN);
+
+      const db = new DatabaseSync(path.join(dir, 'folders.db'));
+      const ids = (sql: string) => db.prepare(sql).all().map((row) => (row as { id: string }).id);
+      const left = [ids('SELECT id FROM deleted_folders'), ids('SELECT target_id AS id FROM pins'), ids('SELECT item_id AS id FROM deleted_folder_items')];
+      db.close();
+      expect(left).toEqual([[next], [next], []]);
+    } finally {
+      await store.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

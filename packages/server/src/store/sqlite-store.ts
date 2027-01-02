@@ -379,12 +379,12 @@ export class SqliteFolderStore implements FolderStore {
       }
 
       const targetChildren = this.getChildrenForOrder(db, input.targetParentId);
-      const sortById = new Map(targetChildren.map((c) => [c.id, c.sort_order]));
+      const childIds = new Set(targetChildren.map((c) => c.id));
       const seen = new Set<string>();
       const finalOrder: string[] = [];
 
       for (const id of input.orderedSiblingIds) {
-        if (sortById.has(id) && !seen.has(id)) {
+        if (childIds.has(id) && !seen.has(id)) {
           seen.add(id);
           finalOrder.push(id);
         }
@@ -396,28 +396,50 @@ export class SqliteFolderStore implements FolderStore {
         }
       }
 
-      const updateOrderStmt = db.prepare(
-        'UPDATE folders SET sort_order = ?, updated_at = ? WHERE id = ?'
-      );
-      finalOrder.forEach((id, idx) => {
-        if (sortById.get(id) !== idx) {
-          updateOrderStmt.run(idx, now, id);
-        }
-      });
-
+      this.numberChildren(db, input.targetParentId, finalOrder, input.folderId, now);
       if (parentChanged) {
-        const oldChildren = this.getChildrenForOrder(db, oldParentId);
-        oldChildren.forEach((child, idx) => {
-          if (child.sort_order !== idx) {
-            updateOrderStmt.run(idx, now, child.id);
-          }
-        });
+        const oldChildren = this.getChildrenForOrder(db, oldParentId).map((child) => child.id);
+        this.numberChildren(db, oldParentId, oldChildren, input.folderId, now);
       }
 
       const rows = db
         .prepare('SELECT * FROM folders ORDER BY sort_order ASC, name COLLATE NOCASE ASC')
         .all() as unknown as FolderRow[];
       return rows.map(mapFolder);
+    });
+  }
+
+  /**
+   * Gives the children of a parent their numbers in this order. A folder in the trash keeps its place behind the
+   * sibling that it followed, other than the one that is moved, so that a restore brings it back there.
+   */
+  private numberChildren(
+    db: DatabaseSyncType,
+    parentId: string | null,
+    liveOrder: string[],
+    movedId: string,
+    now: string
+  ): void {
+    const before = db
+      .prepare(
+        `SELECT id, in_trash FROM (
+           SELECT id, name, sort_order, 0 AS in_trash FROM folders WHERE parent_id IS ? AND id <> ?
+           UNION ALL SELECT id, name, sort_order, 1 FROM deleted_folders WHERE parent_id IS ?
+         ) ORDER BY sort_order ASC, name COLLATE NOCASE ASC`
+      )
+      .all(parentId, movedId, parentId) as Array<{ id: string; in_trash: number }>;
+    const order = [...liveOrder];
+    let next = 0;
+    for (const { id, in_trash } of before) {
+      if (in_trash) order.splice(next++, 0, id);
+      else next = order.indexOf(id) + 1;
+    }
+
+    const setLive = db.prepare('UPDATE folders SET sort_order = ?, updated_at = ? WHERE id = ? AND sort_order <> ?');
+    const setInTrash = db.prepare('UPDATE deleted_folders SET sort_order = ? WHERE id = ?');
+    order.forEach((id, idx) => {
+      setLive.run(idx, now, id, idx);
+      setInTrash.run(idx, id);
     });
   }
 
@@ -459,7 +481,7 @@ export class SqliteFolderStore implements FolderStore {
         .prepare('SELECT * FROM deleted_folders WHERE id = ?')
         .get(id) as unknown as DeletedFolderRow | undefined;
       if (!deleted) {
-        throw new StoreError('FOLDER_NOT_FOUND', 'This folder is not in the trash any more');
+        throw new StoreError('FOLDER_NOT_FOUND', 'This folder is not in the Trash any more');
       }
 
       const hasParent = db.prepare('SELECT 1 FROM folders WHERE id = ?').get(deleted.parent_id);

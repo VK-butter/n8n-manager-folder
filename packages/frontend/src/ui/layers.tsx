@@ -92,11 +92,12 @@ export function InlineField({ close, children, ...props }: { close: () => void; 
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
-/** A dialog of ours: takes focus when it opens, keeps Tab inside, and gives focus back when it closes. */
+/** A dialog of ours: takes focus when it opens, keeps it inside while it is open, and gives it back when it closes. */
 export function Dialog({ onClose, children, ...props }: { onClose: () => void; children: ComponentChildren } & Record<string, unknown>) {
   const ref = useRef<HTMLDivElement>(null);
   useFocusReturn(ref);
-  useLayoutEffect(() => {
+  const lastFocus = useRef<Element | null>(null);
+  const focusStart = () => {
     const el = ref.current!;
     // A field first, and never the button that deletes
     const start =
@@ -104,7 +105,15 @@ export function Dialog({ onClose, children, ...props }: { onClose: () => void; c
       el.querySelector<HTMLElement>('button:not(:disabled):not(.fm-btn-danger):not([aria-label="Close"])') ??
       el.querySelector<HTMLElement>(FOCUSABLE);
     start?.focus({ preventScroll: true });
-  }, []);
+  };
+  useLayoutEffect(focusStart, []);
+  // When the control with focus is gone, for example a row that a refresh removed
+  useLayoutEffect(() => {
+    if (!lastFocus.current || lastFocus.current.isConnected) return;
+    lastFocus.current = null;
+    const now = deepActive(ref.current!.getRootNode() as Document | ShadowRoot);
+    if (!now || now === document.body) focusStart();
+  });
   const keepTab = (e: KeyboardEvent) => {
     if (e.key !== 'Tab') return;
     const el = ref.current!;
@@ -125,6 +134,7 @@ export function Dialog({ onClose, children, ...props }: { onClose: () => void; c
         role="dialog"
         aria-modal="true"
         onKeyDown={keepTab}
+        onFocusCapture={(e: FocusEvent) => void (lastFocus.current = e.target as Element)}
         onClick={(e) => e.stopPropagation()}
         {...props}
       >

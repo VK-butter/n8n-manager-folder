@@ -1,4 +1,5 @@
 import { useRef } from 'preact/hooks';
+import type { DeletedFolder } from '@n8n-fm/shared';
 import type { CommandHubController, CommandHubSnapshot } from '../domain/command-hub-controller.js';
 import { RotateCcw, Trash2, X } from './Icons.js';
 import { Dialog } from './layers.js';
@@ -11,8 +12,9 @@ interface TrashProps {
 const DAY = 24 * 60 * 60 * 1000;
 const deletedOn = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 
-function daysLeft(expiresAt: string): string {
-  const days = Math.max(1, Math.ceil((Date.parse(expiresAt) - Date.now()) / DAY));
+function daysLeft({ deletedAt, expiresAt }: DeletedFolder): string {
+  const now = Math.max(Date.now(), Date.parse(deletedAt)); // the clock here can be behind the one of the service
+  const days = Math.max(1, Math.ceil((Date.parse(expiresAt) - now) / DAY));
   return days === 1 ? '1 day left' : `${days} days left`;
 }
 
@@ -25,7 +27,7 @@ export function TrashRow({ snapshot, controller }: TrashProps) {
           <Trash2 size={14} />
         </span>
         <span class="fm-row-label">Trash</span>
-        <span class="fm-count-badge">{snapshot.deletedFolders.length}</span>
+        {snapshot.deletedFolders && <span class="fm-count-badge">{snapshot.deletedFolders.length}</span>}
       </button>
     </div>
   );
@@ -34,9 +36,12 @@ export function TrashRow({ snapshot, controller }: TrashProps) {
 export function TrashDialog({ snapshot, controller }: TrashProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const restore = async (folderId: string) => {
-    // The button that had focus is gone with its row
-    if (await controller.restoreFolder(folderId)) closeRef.current?.focus();
+    await controller.restoreFolder(folderId);
+    // The button that had focus was disabled meanwhile, or is gone with its row
+    closeRef.current?.focus({ preventScroll: true });
   };
+  const notRead = snapshot.loading ? null : snapshot.loadError;
+  const error = snapshot.error ?? notRead;
   return (
     <Dialog data-testid="fm-trash-dialog" aria-label="Trash" onClose={() => controller.closeModal()}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -45,13 +50,20 @@ export function TrashDialog({ snapshot, controller }: TrashProps) {
           <X size={15} />
         </button>
       </div>
-      {snapshot.error && (
+      {error && (
         <div class="fm-banner" role="alert">
-          {snapshot.error}
+          <span>{error}</span>
+          {notRead && (
+            <button type="button" class="fm-btn fm-btn-sm" onClick={() => void controller.refreshData()}>
+              Try again
+            </button>
+          )}
         </div>
       )}
-      {snapshot.deletedFolders.length === 0 ? (
-        <p style={{ margin: 0 }}>The trash is empty. A deleted folder stays here for 30 days.</p>
+      {!snapshot.deletedFolders ? (
+        !error && <p style={{ margin: 0 }}>Loading the Trash…</p>
+      ) : snapshot.deletedFolders.length === 0 ? (
+        <p style={{ margin: 0 }}>The Trash is empty. A deleted folder stays here for 30 days.</p>
       ) : (
         <ul class="fm-trash-list">
           {snapshot.deletedFolders.map((folder) => {
@@ -64,7 +76,7 @@ export function TrashDialog({ snapshot, controller }: TrashProps) {
                     Deleted by {folder.deletedBy}, {deletedOn.format(new Date(folder.deletedAt))}
                   </span>
                   <span>
-                    {parent ? `Goes back to ${parent}` : 'Goes back to the top level'} · {daysLeft(folder.expiresAt)}
+                    {parent ? `Goes back to ${parent}` : 'Goes back to the top level'} · {daysLeft(folder)}
                   </span>
                 </div>
                 <button

@@ -14,11 +14,14 @@ const deleted = (id: string, name: string, parentId: string | null, daysAgo: num
 let folders: ReturnType<typeof folder>[];
 let trash: ReturnType<typeof deleted>[] | undefined;
 let refuse: string | null;
+let down: boolean;
+let workflowsHeld: Promise<void> | null;
 
 async function server(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const path = new URL(String(input), 'http://n8n.test').pathname;
   if (path.endsWith('/bootstrap')) {
+    if (down) return json({ error: { code: 'INTERNAL', message: 'The Folder Service is down' } }, 503);
     return json({ user: { id: 'u' }, folders, deletedFolders: trash, assignments: [], pins: [], smartGroups: [] });
   }
   const restore = /\/folders\/([^/]+)\/restore$/.exec(path);
@@ -35,6 +38,7 @@ async function server(input: RequestInfo | URL, init?: RequestInit): Promise<Res
     folders = folders.filter((f) => f.id !== 'f1');
     return json({ deletedId: 'f1', promotedFolderCount: 0, promotedAssignmentCount: 0 });
   }
+  if (path === '/rest/workflows') await workflowsHeld;
   if (path === '/rest/workflows') return json({ data: [], count: 0 });
   if (path === '/rest/tags' || path === '/rest/credentials') return json({ data: [] });
   return json({ data: {} });
@@ -56,6 +60,21 @@ const press = async (init: KeyboardEventInit) => {
   await settle();
 };
 const openWindow = () => press({ key: 'a', code: 'KeyA', altKey: true });
+/** The next refresh stops after it has read the folders. Returns the call that lets it finish. */
+const holdRefresh = () => {
+  let go!: () => void;
+  workflowsHeld = new Promise<void>((resolve) => (go = resolve));
+  return async () => {
+    go();
+    await settle();
+    await settle();
+  };
+};
+/** The Folder Service after a colleague restored Tax. */
+const colleagueRestoresTax = () => {
+  trash = trash!.filter((f) => f.id !== 't1');
+  folders = [...folders, folder('t1', 'Tax', 'f1')];
+};
 
 beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div>';
@@ -68,6 +87,8 @@ beforeEach(() => {
   folders = [folder('f1', 'Finance')];
   trash = [deleted('t1', 'Tax', 'f1', 2, 'ann@example.local'), deleted('t2', 'Payroll', 'gone', 29, 'ben@example.local')];
   refuse = null;
+  down = false;
+  workflowsHeld = null;
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.stubGlobal('fetch', vi.fn(server));
   plugin = startPlugin();
@@ -111,10 +132,95 @@ describe('Trash in the Folder Panel', () => {
   it('says in the dialog why a folder could not be restored', async () => {
     await openWindow();
     await click($('fm-open-trash')!);
-    refuse = 'This folder is not in the trash any more';
+    refuse = 'This folder is not in the Trash any more';
     await click($('fm-restore-folder-Tax')!);
     expect($('fm-trash-dialog')!.textContent).toContain(refuse);
     expect($('fm-trash-item-Tax')).not.toBeNull();
+    expect($('fm-trash-dialog')!.contains(root().activeElement)).toBe(true);
+  });
+
+  it('shows the folder in the tree when a colleague was faster', async () => {
+    await openWindow();
+    await click($('fm-open-trash')!);
+    colleagueRestoresTax();
+    refuse = 'This folder is not in the Trash any more';
+    await click($('fm-restore-folder-Tax')!);
+    expect($('fm-trash-dialog')!.textContent).toContain(refuse);
+    expect($('fm-trash-item-Tax')).toBeNull();
+    expect($('fm-folder-item-Tax')).not.toBeNull();
+    expect($('fm-open-trash')!.textContent).toContain('1');
+  });
+
+  it('opens every folder above the one that is back', async () => {
+    folders = [folder('g', 'Grand'), folder('f1', 'Finance', 'g')];
+    await openWindow();
+    expect($('fm-folder-item-Finance')).toBeNull();
+    await click($('fm-open-trash')!);
+    await click($('fm-restore-folder-Tax')!);
+    expect($('fm-folder-item-Tax')).not.toBeNull();
+  });
+
+  it('does not call the Trash empty before it was read', async () => {
+    const finish = holdRefresh();
+    await openWindow();
+    expect($('fm-open-trash')!.textContent).toBe('Trash');
+    await click($('fm-open-trash')!);
+    expect($('fm-trash-dialog')!.textContent).toContain('Loading');
+    expect($('fm-trash-dialog')!.textContent).not.toContain('empty');
+    await finish();
+    expect($('fm-trash-item-Tax')).not.toBeNull();
+  });
+
+  it('says why the Trash could not be read, and tries again', async () => {
+    down = true;
+    await openWindow();
+    await click($('fm-open-trash')!);
+    expect($('fm-trash-dialog')!.textContent).toContain('The Folder Service is down');
+    expect($('fm-trash-dialog')!.textContent).not.toContain('empty');
+    down = false;
+    await click([...$('fm-trash-dialog')!.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!);
+    expect($('fm-trash-item-Tax')).not.toBeNull();
+    expect($('fm-trash-dialog')!.textContent).not.toContain('down');
+    expect($('fm-trash-dialog')!.contains(root().activeElement)).toBe(true);
+  });
+
+  it('keeps a restore and a delete that happen while a refresh runs', async () => {
+    trash![1]!.parentId = null;
+    await openWindow();
+    await press({ key: 'Escape' });
+    const finish = holdRefresh();
+    await openWindow();
+    await click($('fm-open-trash')!);
+    await click($('fm-restore-folder-Payroll')!);
+    await press({ key: 'Escape' });
+    await click($('fm-delete-folder-Finance')!);
+    await click($('fm-confirm-delete-folder')!);
+    await finish();
+    expect($('fm-folder-item-Payroll')).not.toBeNull();
+    expect($('fm-folder-item-Finance')).toBeNull();
+    await click($('fm-open-trash')!);
+    expect($('fm-trash-item-Payroll')).toBeNull();
+    expect($('fm-trash-item-Finance')).not.toBeNull();
+  });
+
+  it('keeps focus in the dialog when a refresh takes the row with focus away', async () => {
+    await openWindow();
+    await press({ key: 'Escape' });
+    colleagueRestoresTax();
+    const finish = holdRefresh();
+    await openWindow();
+    await click($('fm-open-trash')!);
+    expect(root().activeElement).toBe($('fm-restore-folder-Tax')); // still the list of the first opening
+    await finish();
+    expect($('fm-trash-item-Tax')).toBeNull();
+    expect(root().activeElement).toBe($('fm-restore-folder-Payroll'));
+  });
+
+  it('never promises more than 30 days when the clock here is slow', async () => {
+    trash = [deleted('t1', 'Tax', null, -5 / (24 * 60 * 60), 'ann@example.local')]; // deleted 5 seconds from now
+    await openWindow();
+    await click($('fm-open-trash')!);
+    expect($('fm-trash-item-Tax')!.textContent).toContain('30 days left');
   });
 
   it('puts a folder in the trash after the delete dialog, which says so', async () => {

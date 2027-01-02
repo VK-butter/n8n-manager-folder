@@ -124,7 +124,7 @@ export interface CommandHubSnapshot {
   busyAction: string | null;
   error: string | null;
   folders: ManagedFolder[];
-  deletedFolders: DeletedFolder[];
+  deletedFolders: DeletedFolder[] | null; // null until it was read
   assignments: WorkflowAssignment[];
   pins: PinnedItem[];
   smartGroups: SmartGroup[];
@@ -231,7 +231,7 @@ interface RawState {
   busyAction: string | null;
   error: string | null;
   folders: ManagedFolder[];
-  deletedFolders: DeletedFolder[];
+  deletedFolders: DeletedFolder[] | null; // null until it was read
   assignments: WorkflowAssignment[];
   pins: PinnedItem[];
   smartGroups: SmartGroup[];
@@ -434,6 +434,7 @@ export class CommandHubController {
   private listeners = new Set<(snapshot: CommandHubSnapshot) => void>();
   private loadingPromise: Promise<void> | null = null;
   private loadAgain = false;
+  private mutationsDone = 0;
   private credentialsLoading = false;
 
   constructor(private readonly opts: CommandHubControllerOptions) {
@@ -442,7 +443,7 @@ export class CommandHubController {
       busyAction: null,
       error: null,
       folders: [],
-      deletedFolders: [],
+      deletedFolders: null,
       assignments: [],
       pins: [],
       smartGroups: [],
@@ -514,9 +515,11 @@ export class CommandHubController {
     this.commit({ busyAction: actionName, error: null });
     try {
       await fn();
+      this.mutationsDone += 1;
       this.commit({ busyAction: null });
       return true;
     } catch (err) {
+      this.mutationsDone += 1; // it may have changed something before it failed
       this.commit({
         busyAction: null,
         error: err instanceof Error ? err.message : 'Action failed',
@@ -750,7 +753,8 @@ export class CommandHubController {
   private async loadOnce(hubOpen: boolean): Promise<boolean> {
     this.commit({ loading: true, error: null });
     try {
-      const [boot, tags, mcpEnabled] = await Promise.all([
+      let readAfter = this.mutationsDone;
+      const [firstBoot, tags, mcpEnabled] = await Promise.all([
         this.opts.folderService.bootstrap(),
         this.opts.n8nHost.listTags(),
         hubOpen && this.opts.n8nHost.getMcpEnabled
@@ -773,6 +777,12 @@ export class CommandHubController {
           dependencyError =
             err instanceof Error ? err.message : 'Unable to load workflow dependencies';
         }
+      }
+      // The workflows can take seconds. Somebody who changed a folder meanwhile must not see the change undone.
+      let boot = firstBoot;
+      while (readAfter !== this.mutationsDone) {
+        readAfter = this.mutationsDone;
+        boot = await this.opts.folderService.bootstrap();
       }
       this.commit({
         loading: false,
@@ -902,10 +912,16 @@ export class CommandHubController {
 
   restoreFolder(folderId: string): Promise<boolean> {
     return this.runMutation('restoreFolder', async () => {
-      const { parentId } = await this.opts.folderService.restoreFolder(folderId);
-      const boot = await this.opts.folderService.bootstrap();
+      let refused: unknown = null;
+      await this.opts.folderService.restoreFolder(folderId).catch((err: unknown) => (refused = err));
+      // Also read after a refusal: a colleague may have restored it already
+      const boot = await this.opts.folderService.bootstrap().catch((err: unknown) => {
+        throw refused ?? err;
+      });
       const expanded = new Set(this.raw.prefs.expandedFolderIds);
-      if (parentId) expanded.add(parentId);
+      for (const above of getFolderAncestors(folderId, boot.folders)) {
+        if (above.id !== folderId) expanded.add(above.id);
+      }
       this.commit({
         folders: boot.folders,
         deletedFolders: boot.deletedFolders ?? [],
@@ -913,6 +929,7 @@ export class CommandHubController {
         pins: boot.pins,
         prefs: this.updatePrefs({ expandedFolderIds: Array.from(expanded) }),
       });
+      if (refused) throw refused;
     });
   }
 
