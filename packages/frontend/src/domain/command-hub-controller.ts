@@ -3,6 +3,7 @@ import type {
   CreateFolderInput,
   CreatePinInput,
   CreateSmartGroupInput,
+  DeletedFolder,
   DeleteFolderResult,
   ManagedFolder,
   PinnedItem,
@@ -46,6 +47,7 @@ export interface FolderServicePort {
   updateFolder(id: string, input: UpdateFolderInput): Promise<ManagedFolder>;
   reorderFolders(input: ReorderFoldersInput): Promise<ManagedFolder[]>;
   deleteFolder(id: string): Promise<DeleteFolderResult>;
+  restoreFolder(id: string): Promise<ManagedFolder>;
   assignWorkflow(workflowId: string, folderId: string | null): Promise<{ assignment: WorkflowAssignment | null }>;
   deleteAssignment(workflowId: string): Promise<{ removedWorkflowIds: string[] }>;
   bulkAssign(workflowIds: string[], folderId: string | null): Promise<{ assignments: WorkflowAssignment[] }>;
@@ -92,6 +94,7 @@ export type CommandHubDialogState =
   | { kind: 'bulk-organizer' }
   | { kind: 'smart-group'; editing?: SmartGroup }
   | { kind: 'delete-folder'; folder: ManagedFolder; childCount: number; workflowCount: number }
+  | { kind: 'trash' }
   | { kind: 'delete-workflow'; workflow: WorkflowSummary }
   | { kind: 'edit-tags'; workflow: WorkflowSummary };
 
@@ -109,6 +112,7 @@ const FOLDER_PANEL_ACTIONS = new Set([
   'renameFolder',
   'reorderFolder',
   'confirmDeleteFolder',
+  'restoreFolder',
   'assignWorkflow',
   'togglePin',
   'saveSmartGroup',
@@ -120,6 +124,7 @@ export interface CommandHubSnapshot {
   busyAction: string | null;
   error: string | null;
   folders: ManagedFolder[];
+  deletedFolders: DeletedFolder[] | null; // null until it was read
   assignments: WorkflowAssignment[];
   pins: PinnedItem[];
   smartGroups: SmartGroup[];
@@ -196,7 +201,7 @@ export function buildFolderTree(
   const build = (parentId: string | null): TreeNode[] => {
     const items = (byParent.get(parentId) ?? []).slice().sort((a, b) => {
       if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-      return a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name, 'en'); // as the Folder Service sorts
     });
     const nodes: TreeNode[] = [];
     for (const folder of items) {
@@ -226,6 +231,7 @@ interface RawState {
   busyAction: string | null;
   error: string | null;
   folders: ManagedFolder[];
+  deletedFolders: DeletedFolder[] | null; // null until it was read
   assignments: WorkflowAssignment[];
   pins: PinnedItem[];
   smartGroups: SmartGroup[];
@@ -428,6 +434,7 @@ export class CommandHubController {
   private listeners = new Set<(snapshot: CommandHubSnapshot) => void>();
   private loadingPromise: Promise<void> | null = null;
   private loadAgain = false;
+  private mutationsDone = 0;
   private credentialsLoading = false;
 
   constructor(private readonly opts: CommandHubControllerOptions) {
@@ -436,6 +443,7 @@ export class CommandHubController {
       busyAction: null,
       error: null,
       folders: [],
+      deletedFolders: null,
       assignments: [],
       pins: [],
       smartGroups: [],
@@ -507,9 +515,11 @@ export class CommandHubController {
     this.commit({ busyAction: actionName, error: null });
     try {
       await fn();
+      this.mutationsDone += 1;
       this.commit({ busyAction: null });
       return true;
     } catch (err) {
+      this.mutationsDone += 1; // it may have changed something before it failed
       this.commit({
         busyAction: null,
         error: err instanceof Error ? err.message : 'Action failed',
@@ -679,6 +689,10 @@ export class CommandHubController {
     this.commit({ modal: { kind: 'smart-group', editing }, error: null, openWorkflowMenuId: null });
   }
 
+  openTrash(): void {
+    this.commit({ modal: { kind: 'trash' }, error: null, openWorkflowMenuId: null });
+  }
+
   openTagsModal(workflow: WorkflowSummary): void {
     this.commit({ modal: { kind: 'edit-tags', workflow }, error: null, openWorkflowMenuId: null });
   }
@@ -739,7 +753,8 @@ export class CommandHubController {
   private async loadOnce(hubOpen: boolean): Promise<boolean> {
     this.commit({ loading: true, error: null });
     try {
-      const [boot, tags, mcpEnabled] = await Promise.all([
+      let readAfter = this.mutationsDone;
+      const [firstBoot, tags, mcpEnabled] = await Promise.all([
         this.opts.folderService.bootstrap(),
         this.opts.n8nHost.listTags(),
         hubOpen && this.opts.n8nHost.getMcpEnabled
@@ -763,11 +778,19 @@ export class CommandHubController {
             err instanceof Error ? err.message : 'Unable to load workflow dependencies';
         }
       }
+      // The workflows can take seconds. Somebody who changed a folder meanwhile must not see the change undone.
+      let boot = firstBoot;
+      while (readAfter !== this.mutationsDone) {
+        readAfter = this.mutationsDone;
+        boot = await this.opts.folderService.bootstrap();
+      }
       this.commit({
         loading: false,
-        error: dependencyError,
+        // Without one, the message of an action that failed meanwhile stays
+        ...(dependencyError !== null && { error: dependencyError }),
         loadError: null,
         folders: boot.folders,
+        deletedFolders: boot.deletedFolders ?? [], // an older Folder Service sends none
         assignments: boot.assignments,
         pins: boot.pins,
         smartGroups: boot.smartGroups,
@@ -879,11 +902,36 @@ export class CommandHubController {
           : this.raw.activeView;
       this.commit({
         folders: boot.folders,
+        deletedFolders: boot.deletedFolders ?? [],
         assignments: boot.assignments,
         pins: boot.pins,
         activeView: nextView,
         modal: { kind: 'none' },
       });
+    });
+  }
+
+  restoreFolder(folderId: string): Promise<boolean> {
+    return this.runMutation('restoreFolder', async () => {
+      let refused: unknown = null;
+      await this.opts.folderService.restoreFolder(folderId).catch((err: unknown) => (refused = err));
+      // Also read after a refusal: a colleague may have restored it already
+      const boot = await this.opts.folderService.bootstrap().catch((err: unknown) => {
+        throw refused ?? err;
+      });
+      const expanded = new Set(this.raw.prefs.expandedFolderIds);
+      for (const above of getFolderAncestors(folderId, boot.folders)) {
+        if (above.id !== folderId) expanded.add(above.id);
+      }
+      this.commit({
+        folders: boot.folders,
+        deletedFolders: boot.deletedFolders ?? [],
+        assignments: boot.assignments,
+        pins: boot.pins,
+        prefs: this.updatePrefs({ expandedFolderIds: Array.from(expanded) }),
+      });
+      if (refused) throw refused;
+      if (this.raw.loadError !== null && !this.raw.loading) void this.refreshData(); // the service answers again
     });
   }
 

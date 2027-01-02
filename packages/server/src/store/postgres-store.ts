@@ -3,6 +3,7 @@ import type {
   CreateFolderInput,
   CreatePinInput,
   CreateSmartGroupInput,
+  DeletedFolder,
   DeleteFolderResult,
   ManagedFolder,
   PinnedItem,
@@ -44,7 +45,9 @@ export class PostgresFolderStore implements FolderStore {
   async createFolder(_input: CreateFolderInput): Promise<ManagedFolder> { return this.notImplemented(); }
   async updateFolder(_id: string, _input: UpdateFolderInput): Promise<ManagedFolder> { return this.notImplemented(); }
   async reorderFolders(_input: ReorderFoldersInput): Promise<ManagedFolder[]> { return this.notImplemented(); }
-  async deleteFolder(_id: string): Promise<DeleteFolderResult> { return this.notImplemented(); }
+  async deleteFolder(_id: string, _deletedBy: string): Promise<DeleteFolderResult> { return this.notImplemented(); }
+  async listDeletedFolders(): Promise<DeletedFolder[]> { return this.notImplemented(); }
+  async restoreFolder(_id: string): Promise<ManagedFolder> { return this.notImplemented(); }
   async listAssignments(): Promise<WorkflowAssignment[]> { return this.notImplemented(); }
   async assignWorkflow(_workflowId: string, _folderId: string | null): Promise<WorkflowAssignment | null> { return this.notImplemented(); }
   async bulkAssignWorkflows(_input: BulkAssignInput): Promise<WorkflowAssignment[]> { return this.notImplemented(); }

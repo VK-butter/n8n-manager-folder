@@ -59,7 +59,7 @@ describe('SqliteFolderStore', () => {
       store.updateFolder(branchA.id, { parentId })
     ).rejects.toMatchObject({ code: 'MAX_DEPTH_EXCEEDED' });
 
-    await expect(store.deleteFolder('missing-folder')).rejects.toMatchObject({
+    await expect(store.deleteFolder('missing-folder', 'ann@example.local')).rejects.toMatchObject({
       code: 'FOLDER_NOT_FOUND',
     });
   });
@@ -84,7 +84,7 @@ describe('SqliteFolderStore', () => {
     await store.assignWorkflow('wf-mid', middle.id);
     await store.createPin('user-1', { targetType: 'folder', targetId: middle.id });
 
-    const res = await store.deleteFolder(middle.id);
+    const res = await store.deleteFolder(middle.id, 'ann@example.local');
     expect(res).toEqual({
       deletedId: middle.id,
       promotedFolderCount: 1,
@@ -99,7 +99,7 @@ describe('SqliteFolderStore', () => {
     expect(await store.listPins('user-1')).toHaveLength(0);
 
     // Deleting a root folder unassigns its workflows cleanly
-    const rootDelete = await store.deleteFolder(parent.id);
+    const rootDelete = await store.deleteFolder(parent.id, 'ann@example.local');
     expect(rootDelete.promotedAssignmentCount).toBe(1);
     expect(await store.listAssignments()).toHaveLength(0);
   });

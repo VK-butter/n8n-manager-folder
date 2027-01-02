@@ -27,11 +27,16 @@ The **Folder Service** must deploy effortlessly as a single self-contained Docke
    workflow_assignments (workflow_id TEXT PRIMARY KEY, folder_id TEXT NOT NULL REFERENCES folders(id), assigned_at TEXT NOT NULL)
    pins (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, target_type TEXT NOT NULL CHECK(target_type IN ('folder','workflow')), target_id TEXT NOT NULL, sort_order INTEGER NOT NULL, created_at TEXT NOT NULL, UNIQUE(user_id, target_type, target_id))
    smart_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, icon TEXT NULL, rule_json TEXT NOT NULL, sort_order INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
+   deleted_folders (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, parent_id TEXT NULL, sort_order INTEGER NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT NOT NULL, deleted_by TEXT NOT NULL)
+   deleted_folder_items (folder_id TEXT NOT NULL REFERENCES deleted_folders(id) ON DELETE CASCADE, item_type TEXT NOT NULL CHECK(item_type IN ('folder','workflow')), item_id TEXT NOT NULL, PRIMARY KEY(folder_id, item_type, item_id))
    ```
+   A pin on a folder in the **Trash** stays in `pins` and is hidden, until the folder is restored or expires.
+
    Making `workflow_id` the `PRIMARY KEY` of `workflow_assignments` enforces strict 1-to-1 workflow-to-folder membership at the database level.
 
 ## Consequences
 
 - Using Node 22+ `node:sqlite` avoids `better-sqlite3` native compilation failures in Alpine Docker builds and across developer platforms.
 - Sharing `packages/shared` eliminates client/server schema drift for Smart Group rules and API payloads.
+- An image from before the **Trash** does not record moves in `deleted_folder_items`. After a rollback to one, run `DELETE FROM deleted_folder_items` before going forward again. Otherwise a restore takes back items that somebody has moved in the meantime. Deleted folders can then still be restored, without their contents.
 - Replacing or completing `PostgresFolderStore` requires zero changes to Fastify routes or the frontend bundle.

@@ -51,6 +51,12 @@ function deepActive(root: Document | ShadowRoot): HTMLElement | null {
   return el;
 }
 
+/** Focus is on a control of n8n's, for example in a dialog above the window. There it belongs to the user. */
+export function isFocusInN8n(el: HTMLElement): boolean {
+  const now = document.activeElement;
+  return !!now && now !== document.body && now !== (el.getRootNode() as ShadowRoot).host && !el.getRootNode().contains(now);
+}
+
 /**
  * Gives focus back when the element closes: to the control that had focus when it opened, or else to the window.
  * Only when focus was in the element or got lost, so that a click somewhere else keeps its focus.
@@ -92,11 +98,12 @@ export function InlineField({ close, children, ...props }: { close: () => void; 
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
-/** A dialog of ours: takes focus when it opens, keeps Tab inside, and gives focus back when it closes. */
+/** A dialog of ours: takes focus when it opens, keeps it inside while it is open, and gives it back when it closes. */
 export function Dialog({ onClose, children, ...props }: { onClose: () => void; children: ComponentChildren } & Record<string, unknown>) {
   const ref = useRef<HTMLDivElement>(null);
   useFocusReturn(ref);
-  useLayoutEffect(() => {
+  const lastFocus = useRef<Element | null>(null);
+  const focusStart = () => {
     const el = ref.current!;
     // A field first, and never the button that deletes
     const start =
@@ -104,7 +111,16 @@ export function Dialog({ onClose, children, ...props }: { onClose: () => void; c
       el.querySelector<HTMLElement>('button:not(:disabled):not(.fm-btn-danger):not([aria-label="Close"])') ??
       el.querySelector<HTMLElement>(FOCUSABLE);
     start?.focus({ preventScroll: true });
-  }, []);
+  };
+  useLayoutEffect(focusStart, []);
+  // When the control with focus is gone, for example a row that a refresh removed
+  useLayoutEffect(() => {
+    if (!lastFocus.current || lastFocus.current.isConnected) return;
+    lastFocus.current = null;
+    const el = ref.current!;
+    const now = deepActive(el.getRootNode() as Document | ShadowRoot);
+    if ((!now || now === document.body) && !isFocusInN8n(el)) focusStart();
+  });
   const keepTab = (e: KeyboardEvent) => {
     if (e.key !== 'Tab') return;
     const el = ref.current!;
@@ -125,6 +141,7 @@ export function Dialog({ onClose, children, ...props }: { onClose: () => void; c
         role="dialog"
         aria-modal="true"
         onKeyDown={keepTab}
+        onFocusCapture={(e: FocusEvent) => void (lastFocus.current = e.target as Element)}
         onClick={(e) => e.stopPropagation()}
         {...props}
       >

@@ -75,7 +75,7 @@ export function computeReorderedSiblingIds(
     .filter((f) => f.parentId === targetParentId && f.id !== folderId)
     .sort((a, b) => {
       if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-      return a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name, 'en'); // as the Folder Service sorts
     })
     .map((f) => f.id);
 

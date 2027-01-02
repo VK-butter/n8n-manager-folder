@@ -9,6 +9,16 @@ export interface ManagedFolder {
   updatedAt: string;
 }
 
+/** A Managed Folder in the trash. */
+export interface DeletedFolder {
+  id: string;
+  name: string;
+  parentId: string | null; // where it was; that folder may be gone too
+  deletedAt: string;
+  expiresAt: string; // from then on it cannot be restored
+  deletedBy: string; // e-mail of the n8n account, or its id when it has none
+}
+
 export interface WorkflowAssignment {
   workflowId: string;
   folderId: string;
@@ -44,6 +54,7 @@ export interface AuthenticatedUser {
 export interface BootstrapResponse {
   user: AuthenticatedUser;
   folders: ManagedFolder[];
+  deletedFolders: DeletedFolder[];
   assignments: WorkflowAssignment[];
   pins: PinnedItem[];
   smartGroups: SmartGroup[];
