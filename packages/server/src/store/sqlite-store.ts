@@ -123,6 +123,15 @@ function mapSmartGroup(row: SmartGroupRow): SmartGroup {
   };
 }
 
+interface OrderRow {
+  id: string;
+  name: string;
+  sort_order: number;
+}
+
+/** As the browser sorts siblings. SQLite's NOCASE puts Thai names with a leading vowel, and letters like Ä, elsewhere. */
+const asShown = (a: OrderRow, b: OrderRow) => a.sort_order - b.sort_order || a.name.localeCompare(b.name);
+
 export class SqliteFolderStore implements FolderStore {
   private db: DatabaseSyncType | null = null;
 
@@ -305,23 +314,9 @@ export class SqliteFolderStore implements FolderStore {
     }
   }
 
-  private getChildrenForOrder(
-    db: DatabaseSyncType,
-    parentId: string | null
-  ): Array<{ id: string; sort_order: number }> {
-    return (
-      parentId === null
-        ? db
-            .prepare(
-              'SELECT id, sort_order FROM folders WHERE parent_id IS NULL ORDER BY sort_order ASC, name COLLATE NOCASE ASC'
-            )
-            .all()
-        : db
-            .prepare(
-              'SELECT id, sort_order FROM folders WHERE parent_id = ? ORDER BY sort_order ASC, name COLLATE NOCASE ASC'
-            )
-            .all(parentId)
-    ) as Array<{ id: string; sort_order: number }>;
+  private getChildrenForOrder(db: DatabaseSyncType, parentId: string | null): OrderRow[] {
+    const rows = db.prepare('SELECT id, name, sort_order FROM folders WHERE parent_id IS ?').all(parentId);
+    return (rows as unknown as OrderRow[]).sort(asShown);
   }
 
   async updateFolder(id: string, input: UpdateFolderInput): Promise<ManagedFolder> {
@@ -411,7 +406,8 @@ export class SqliteFolderStore implements FolderStore {
 
   /**
    * Gives the children of a parent their numbers in this order. A folder in the trash keeps its place behind the
-   * sibling that it followed, other than the one that is moved, so that a restore brings it back there.
+   * sibling that it followed, other than the one that is moved, so that a restore brings it back there. That includes
+   * a folder whose parent is in the trash too: its siblings have moved up to this level.
    */
   private numberChildren(
     db: DatabaseSyncType,
@@ -420,20 +416,34 @@ export class SqliteFolderStore implements FolderStore {
     movedId: string,
     now: string
   ): void {
-    const before = db
+    const live = this.getChildrenForOrder(db, parentId).filter((child) => child.id !== movedId);
+    const inTrash = db
       .prepare(
-        `SELECT id, in_trash FROM (
-           SELECT id, name, sort_order, 0 AS in_trash FROM folders WHERE parent_id IS ? AND id <> ?
-           UNION ALL SELECT id, name, sort_order, 1 FROM deleted_folders WHERE parent_id IS ?
-         ) ORDER BY sort_order ASC, name COLLATE NOCASE ASC`
+        `WITH RECURSIVE below(id) AS (
+           SELECT id FROM deleted_folders WHERE parent_id IS ?
+           UNION SELECT d.id FROM deleted_folders d JOIN below ON d.parent_id = below.id
+         )
+         SELECT id, name, sort_order, parent_id FROM deleted_folders WHERE id IN (SELECT id FROM below)`
       )
-      .all(parentId, movedId, parentId) as Array<{ id: string; in_trash: number }>;
+      .all(parentId) as unknown as Array<OrderRow & { parent_id: string | null }>;
+    const movedUp = new Set(
+      db
+        .prepare("SELECT folder_id || '/' || item_id AS place FROM deleted_folder_items WHERE item_type = 'folder'")
+        .all()
+        .map((row) => (row as { place: string }).place)
+    );
+    const parentInTrash = new Map(inTrash.map((folder) => [folder.id, folder.parent_id]));
+    const areSiblings = (id: string, parent: string | null) =>
+      parentInTrash.get(id) === parent || (parent === parentId ? !parentInTrash.has(id) : movedUp.has(`${parent}/${id}`));
+
+    const before = [...live, ...inTrash].sort(asShown).map((folder) => folder.id);
     const order = [...liveOrder];
-    let next = 0;
-    for (const { id, in_trash } of before) {
-      if (in_trash) order.splice(next++, 0, id);
-      else next = order.indexOf(id) + 1;
-    }
+    before.forEach((id, at) => {
+      const parent = parentInTrash.get(id);
+      if (parent === undefined) return;
+      const followed = before.slice(0, at).reverse().find((other) => areSiblings(other, parent));
+      order.splice(followed === undefined ? 0 : order.indexOf(followed) + 1, 0, id);
+    });
 
     const setLive = db.prepare('UPDATE folders SET sort_order = ?, updated_at = ? WHERE id = ? AND sort_order <> ?');
     const setInTrash = db.prepare('UPDATE deleted_folders SET sort_order = ? WHERE id = ?');

@@ -208,6 +208,37 @@ describe('Folder trash', () => {
       expect(await names(other)).toBe('Yak Xtra');
     });
 
+    it('stays when its parent is in the trash too', async () => {
+      // Made in the browser, so without numbers until the first drag
+      for (const name of ['Alpha', 'Beta', 'Gamma', 'Finance']) ids[name] = await add(name);
+      for (const name of ['M', 'N', 'O']) ids[name] = await add(name, ids.Finance!);
+      await store.deleteFolder(ids.N!, ANN);
+      await store.deleteFolder(ids.Finance!, ANN);
+      expect(await names()).toBe('Alpha Beta Gamma M O');
+      await order('Gamma', null, 'Gamma', 'Alpha', 'Beta', 'M', 'O');
+      await order('Beta', null, 'Gamma', 'Alpha', 'M', 'Beta', 'O');
+      await order('Beta', null, 'Gamma', 'Alpha', 'M', 'O', 'Beta');
+      await store.restoreFolder(ids.Finance!);
+      await store.restoreFolder(ids.N!);
+      expect(await names(ids.Finance!)).toBe('M N O');
+    });
+
+    it('stays for names that the browser sorts in another way than the database', async () => {
+      const all = ['กฎหมาย', 'หลัก', 'แผนก', 'อื่น', 'Ärzte', 'Zed'].sort((a, b) => a.localeCompare(b));
+      for (const name of all) ids[name] = await add(name);
+      const shown = async () =>
+        (await store.listFolders()).sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)).map((f) => f.name);
+      for (const name of all) {
+        await store.deleteFolder(ids[name]!, ANN);
+        const rest = all.filter((n) => n !== name);
+        await order(rest[0]!, null, ...rest);
+        await store.restoreFolder(ids[name]!);
+        // The one that was dropped again no longer tells what was behind it
+        if (name !== all[1]) expect(await shown()).toEqual(all);
+        await order(all[0]!, null, ...all);
+      }
+    });
+
     it('stays for the first one, the last one and two in a row', async () => {
       await addAll(null, 'First', 'A', 'X', 'Y', 'B', 'Last');
       for (const name of ['Y', 'First', 'Last', 'X']) await store.deleteFolder(ids[name]!, ANN);

@@ -2,7 +2,7 @@ import { useRef } from 'preact/hooks';
 import type { DeletedFolder } from '@n8n-fm/shared';
 import type { CommandHubController, CommandHubSnapshot } from '../domain/command-hub-controller.js';
 import { RotateCcw, Trash2, X } from './Icons.js';
-import { Dialog } from './layers.js';
+import { Dialog, isFocusInN8n } from './layers.js';
 
 interface TrashProps {
   snapshot: CommandHubSnapshot;
@@ -38,7 +38,8 @@ export function TrashDialog({ snapshot, controller }: TrashProps) {
   const restore = async (folderId: string) => {
     await controller.restoreFolder(folderId);
     // The button that had focus was disabled meanwhile, or is gone with its row
-    closeRef.current?.focus({ preventScroll: true });
+    const close = closeRef.current;
+    if (close && !isFocusInN8n(close)) close.focus({ preventScroll: true });
   };
   const notRead = snapshot.loading ? null : snapshot.loadError;
   const error = snapshot.error ?? notRead;

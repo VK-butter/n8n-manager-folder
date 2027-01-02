@@ -216,6 +216,52 @@ describe('Trash in the Folder Panel', () => {
     expect(root().activeElement).toBe($('fm-restore-folder-Payroll'));
   });
 
+  it('leaves focus in a dialog of n8n when a refresh takes the row away', async () => {
+    await openWindow();
+    await press({ key: 'Escape' });
+    colleagueRestoresTax();
+    const finish = holdRefresh();
+    await openWindow();
+    await click($('fm-open-trash')!);
+    expect(root().activeElement).toBe($('fm-restore-folder-Tax'));
+    document.body.insertAdjacentHTML('beforeend', '<div role="dialog"><input id="n8n-field"></div>');
+    const field = document.getElementById('n8n-field')!;
+    field.focus();
+    await finish();
+    expect($('fm-trash-item-Tax')).toBeNull();
+    expect(document.activeElement).toBe(field);
+    $('fm-restore-folder-Payroll')!.click();
+    await settle();
+    expect($('fm-trash-item-Payroll')).toBeNull();
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('keeps the reason of a refusal when a refresh ends', async () => {
+    await openWindow();
+    await press({ key: 'Escape' });
+    const finish = holdRefresh();
+    await openWindow();
+    await click($('fm-open-trash')!);
+    refuse = 'Would nest too deep';
+    await click($('fm-restore-folder-Tax')!);
+    await finish();
+    expect($('fm-trash-dialog')!.textContent).toContain(refuse);
+  });
+
+  it('no longer says that the Trash could not be read after a restore', async () => {
+    await openWindow();
+    await press({ key: 'Escape' });
+    down = true;
+    await openWindow();
+    await click($('fm-open-trash')!);
+    expect($('fm-trash-dialog')!.textContent).toContain('is down');
+    down = false;
+    await click($('fm-restore-folder-Tax')!);
+    await settle();
+    expect($('fm-trash-item-Tax')).toBeNull();
+    expect($('fm-trash-dialog')!.textContent).not.toContain('is down');
+  });
+
   it('never promises more than 30 days when the clock here is slow', async () => {
     trash = [deleted('t1', 'Tax', null, -5 / (24 * 60 * 60), 'ann@example.local')]; // deleted 5 seconds from now
     await openWindow();

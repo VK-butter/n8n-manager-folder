@@ -786,7 +786,8 @@ export class CommandHubController {
       }
       this.commit({
         loading: false,
-        error: dependencyError,
+        // Without one, the message of an action that failed meanwhile stays
+        ...(dependencyError !== null && { error: dependencyError }),
         loadError: null,
         folders: boot.folders,
         deletedFolders: boot.deletedFolders ?? [], // an older Folder Service sends none
@@ -930,6 +931,7 @@ export class CommandHubController {
         prefs: this.updatePrefs({ expandedFolderIds: Array.from(expanded) }),
       });
       if (refused) throw refused;
+      if (this.raw.loadError !== null) void this.refreshData(); // the service answers again
     });
   }
 
